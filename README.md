@@ -15,6 +15,8 @@
 
 各项目的依赖、DSH 兼容版本、安装与使用限制以各自 README 为准。
 
+需要在网页实时展示变化的插件，使用 [MEK 公共 SSE 接入规范](packages/dsh-mek-events/README.md)。
+
 ## 关联项目
 
 - [PiDesk](https://github.com/MakeEpoch/maker-pidesk)：树莓派桌面信息屏。
