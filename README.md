@@ -12,7 +12,7 @@
 | [dsh-mek-conversation-journal](https://github.com/MakeEpoch/dsh-mek-conversation-journal) | 整理 DSH 与 Codex 对话，生成日报、知识库并可同步 Notion。 |
 | [dsh-mek-media-workflow](https://github.com/MakeEpoch/dsh-mek-media-workflow) | 文章、图文与视频制作工作流，包含 DSH 工作台与评审。 |
 | [dsh-mek-pidesk-sync](https://github.com/MakeEpoch/dsh-mek-pidesk-sync) | 将 DSH / Codex 任务状态推送到 PiDesk 信息屏，并可选手机通知。 |
-| [MEK IM](https://github.com/MakeEpoch/dsh-mek-wechatpad) | 微信消息接入 DSH。IM Base、WechatPad 和 iLink 三个包在同一仓库维护。 |
+| [dsh-mek-im](https://github.com/MakeEpoch/dsh-mek-im) | 微信消息接入 DSH。IM Base、WechatPad 和 iLink 三个包在同一仓库维护。 |
 
 各项目的依赖、DSH 兼容版本、安装与使用限制以各自 README 为准。
 
