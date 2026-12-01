@@ -1,6 +1,6 @@
 {
   "name": "dsh-mek-events",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared live events for MakeEpoch DSH plugins",
   "type": "module",
   "main": "./host.js",

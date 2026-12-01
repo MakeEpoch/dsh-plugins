@@ -3,6 +3,7 @@ export const inject = ['connection'];
 
 const PATH = '/api/mek/events';
 const TOPIC = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+const validTopic = topic => typeof topic === 'string' && topic.length <= 192 && TOPIC.test(topic);
 const STREAM_ID = /^[a-f0-9]{32}$/;
 const HEADERS = {
   'content-type': 'text/event-stream; charset=utf-8',
@@ -13,22 +14,23 @@ const MAX_BUFFER = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 export function createHub(report = () => {}) {
-  const providers = new Map();
+  const providers = new Map(), families = new Map();
   const streams = new Map();
   let heartbeat;
   const validTopics = topics => Array.isArray(topics) && topics.length > 0 && topics.length <= 64
-    && topics.every(topic => typeof topic === 'string' && topic.length <= 80 && TOPIC.test(topic));
+    && topics.every(validTopic);
 
-  function register(topic, open) {
-    if (topic.length > 80 || !TOPIC.test(topic) || typeof open !== 'function' || providers.has(topic)) {
+  const parent = topic => topic.slice(0, topic.lastIndexOf('.'));
+  function registerProvider(map, topic, open) {
+    if (!validTopic(topic) || typeof open !== 'function' || map.has(topic)) {
       throw new TypeError(`Cannot register MEK event topic: ${topic}`);
     }
-    providers.set(topic, open);
-    for (const stream of streams.values()) stream.attach(topic);
+    map.set(topic, open);
+    for (const stream of streams.values()) stream.refresh();
     return () => {
-      if (providers.get(topic) !== open) return;
-      providers.delete(topic);
-      for (const stream of streams.values()) stream.detach(topic);
+      if (map.get(topic) !== open) return;
+      map.delete(topic);
+      for (const stream of streams.values()) stream.refresh();
     };
   }
 
@@ -64,10 +66,10 @@ export function createHub(report = () => {}) {
     };
     const send = value => chunk(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
     const attach = topic => {
-      const open = providers.get(topic);
+      const open = providers.get(topic) ?? families.get(parent(topic));
       if (closed || !topics.has(topic) || !open || subscriptions.has(topic)) return;
       const abort = new AbortController();
-      const subscription = { abort };
+      const subscription = { abort, open };
       subscriptions.set(topic, subscription);
       const deliver = (kind, event, data, base) => {
         if (subscriptions.get(topic) === subscription) send({ topic, kind, event, data, base });
@@ -78,7 +80,7 @@ export function createHub(report = () => {}) {
         patch: (base, event, data) => deliver('patch', event, data, base),
       };
       Promise.resolve().then(() => {
-        if (!abort.signal.aborted) return open(output, { peer, locale, signal: abort.signal });
+        if (!abort.signal.aborted) return open(output, { topic, peer, locale, signal: abort.signal });
       }).then(stop => {
         if (typeof stop !== 'function') return;
         if (abort.signal.aborted) stop();
@@ -97,12 +99,13 @@ export function createHub(report = () => {}) {
       try { subscription.stop?.(); } catch (error) { report(topic, error); }
       if (notify) send({ topic, kind: 'lost', event: 'lost', data: {} });
     };
-    const update = requestedTopics => {
-      topics = new Set(requestedTopics);
-      for (const topic of subscriptions.keys()) if (!topics.has(topic)) detach(topic);
+    const refresh = () => {
+      for (const [topic, subscription] of subscriptions)
+        if (!topics.has(topic) || subscription.open !== (providers.get(topic) ?? families.get(parent(topic)))) detach(topic);
       for (const topic of topics) attach(topic);
     };
-    const stream = { peerId: peer?.id, attach, detach, close, chunk, update };
+    const update = requestedTopics => { topics = new Set(requestedTopics); refresh(); };
+    const stream = { peerId: peer?.id, refresh, close, chunk, update };
     function close() {
       if (closed) return;
       closed = true;
@@ -136,12 +139,16 @@ export function createHub(report = () => {}) {
     return new Response(body, { headers: HEADERS });
   }
 
-  return { register, fetch, close: () => { for (const stream of streams.values()) stream.close(); } };
+  return {
+    register: (topic, open) => registerProvider(providers, topic, open),
+    registerFamily: (topic, open) => registerProvider(families, topic, open),
+    fetch, close: () => { for (const stream of streams.values()) stream.close(); },
+  };
 }
 
 export function apply(ctx) {
   const hub = createHub((topic, error) => console.warn('[dsh-mek-events]', topic, error?.message));
-  ctx.provide('mekEvents', { version: 1, register: hub.register });
+  ctx.provide('mekEvents', { version: 1, register: hub.register, registerFamily: hub.registerFamily });
   ctx.effect(() => ctx.connection.fetch.register({ path: PATH, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: hub.fetch }),
     'MEK events route');
   ctx.effect(() => hub.close, 'MEK event streams');

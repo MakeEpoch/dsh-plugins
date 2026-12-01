@@ -43,3 +43,26 @@ test('updates topics on the original stream and disposes unsubscribed providers'
     assert.equal((await reader.read()).done, true);
   } finally { hub.close(); }
 });
+
+test('resource topic families deliver the concrete topic and detach on unload', async t => {
+  const hub = createHub();
+  t.after(() => hub.close());
+  const active = [];
+  const topic = 'codex.thread.t' + 'aa'.repeat(70);
+  const response = await hub.fetch(new Request(`${origin}?topic=${topic}&topic=codex.other.t1`, {
+    headers: { 'x-mek-stream': id },
+  }), peer);
+  const reader = response.body.getReader();
+  const read = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
+  assert.equal((await read()).kind, 'ready');
+  const stop = hub.registerFamily('codex.thread', (out, { topic: selected, signal }) => {
+    active.push({ selected, signal });
+    out.snapshot('thread', {});
+  });
+  assert.equal((await read()).topic, topic);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].selected, topic);
+  stop();
+  assert.equal(active[0].signal.aborted, true);
+  assert.equal((await read()).kind, 'lost');
+});

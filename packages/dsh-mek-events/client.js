@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-mek-events',
   factory: () => {
     const TOPIC = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+    const validTopic = topic => typeof topic === 'string' && topic.length <= 192 && TOPIC.test(topic);
     const RETRY_MS = [500, 1000, 2000, 5000, 15000];
     const MAX_FRAME = 16 * 1024 * 1024;
 
@@ -173,7 +174,7 @@ window.__ModuleLoader__.load({
           if (closed || !data || typeof data.from !== 'string' || data.from === id) return;
           if (data.type === 'join' || data.type === 'presence') {
             if (!Array.isArray(data.topics)) return;
-            peers.set(data.from, { at: Date.now(), topics: data.topics.filter(topic => typeof topic === 'string' && topic.length <= 80 && TOPIC.test(topic)).slice(0, 64) });
+            peers.set(data.from, { at: Date.now(), topics: data.topics.filter(validTopic).slice(0, 64) });
             if (data.type === 'join') announce();
             schedule();
           } else if (data.type === 'leave') {
@@ -223,8 +224,9 @@ window.__ModuleLoader__.load({
       document.addEventListener('visibilitychange', visibility);
       return {
         version: 1,
+        topicFamilies: true,
         subscribe(topic, listener) {
-          if (disposed || typeof topic !== 'string' || topic.length > 80 || !TOPIC.test(topic) || typeof listener !== 'function')
+          if (disposed || !validTopic(topic) || typeof listener !== 'function')
             throw new TypeError(`Invalid MEK event subscription: ${topic}`);
           const wrapped = (event, data) => listener(event, data);
           let group = listeners.get(topic);
