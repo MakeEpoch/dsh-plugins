@@ -82,11 +82,14 @@ var styles = `
   --board-accent: var(--dsw-alias-button-info-fill, Highlight);
   --board-on-accent: var(--dsw-alias-label-on-color, HighlightText);
   --board-error: var(--dsw-alias-state-error-primary, CanvasText);
+  --board-faint: color-mix(in srgb, var(--board-fg) 4%, var(--board-bg));
+  --board-line: color-mix(in srgb, var(--board-fg) 13%, var(--board-bg));
+  --board-accent-wash: color-mix(in srgb, var(--board-accent) 9%, var(--board-bg));
   color: var(--board-fg);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px; line-height: 1.5;
 }
-.mek-project-board { box-sizing: border-box; min-width: 0; padding: 12px; overflow: auto; }
+.mek-project-board { box-sizing: border-box; min-width: 0; max-width: 100%; padding: clamp(16px, 2.4vw, 28px); overflow: auto; }
 .mek-board-drawer {
   position: fixed; inset: 0 0 0 auto; margin: 0; max-width: 100%; overflow: hidden;
   height: 100dvh; max-height: none; box-sizing: border-box; padding: 0;
@@ -95,7 +98,7 @@ var styles = `
 .mek-board-drawer[open] { display: flex; flex-direction: column; animation: mek-project-board-enter 180ms ease-out; }
 @keyframes mek-project-board-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @media(prefers-reduced-motion: reduce) { .mek-board-drawer[open] { animation: none; } }
-.mek-board-drawer > .mek-project-board { flex: 1; }
+.mek-board-drawer > .mek-project-board { flex: 1; min-height: 0; }
 .mek-board-drawer-grip {
   position: absolute; inset: 0 auto 0 0; z-index: 1; width: 12px; cursor: ew-resize;
   touch-action: none; user-select: none;
@@ -108,19 +111,28 @@ var styles = `
 .mek-board-drawer-grip:focus-visible { outline: 2px solid var(--board-accent); outline-offset: -2px; }
 .mek-board-drawer > header {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
-  border-bottom: 1px solid var(--board-border); padding: 10px 12px;
+  flex: none; min-height: 52px; box-sizing: border-box; padding: 8px 16px;
+  border-bottom: 1px solid var(--board-line);
+}
+.mek-board-drawer > header strong { display: inline-flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 650; }
+.mek-board-drawer > header strong::before {
+  content: ''; width: 20px; height: 20px; border-radius: 5px;
+  background: linear-gradient(var(--board-on-accent) 0 0) 5px 5px / 2px 10px no-repeat,
+    linear-gradient(var(--board-on-accent) 0 0) 9px 5px / 2px 6px no-repeat,
+    linear-gradient(var(--board-on-accent) 0 0) 13px 5px / 2px 8px no-repeat, var(--board-accent);
 }
 .mek-board-expanded {
   width: min(1160px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
   border: 1px solid var(--board-border); border-radius: 14px;
-  background: var(--board-bg); padding: 14px; box-sizing: border-box;
+  background: var(--board-bg); padding: 16px; box-sizing: border-box;
 }
 .mek-board-expanded::backdrop,.mek-board-drawer::backdrop { background: color-mix(in srgb, CanvasText 23%, transparent); }
 .mek-project-board-content,.mek-project-board-columns,.mek-project-board-detail,.mek-project-board-form {
   display: grid; gap: 10px; min-width: 0; align-content: start;
 }
 .mek-project-board-project,.mek-project-board-form label { display: grid; gap: 5px; color: var(--board-muted); }
-.mek-project-board-project { padding-bottom: 10px; }
+.mek-project-board-project { min-width: 0; }
+.mek-project-board-project select { width: 100%; text-overflow: ellipsis; }
 .mek-project-board-toolbar,.mek-project-board-actions {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0;
 }
@@ -144,19 +156,96 @@ var styles = `
 .mek-project-board :focus-visible,.mek-board-expanded :focus-visible,.mek-board-drawer > header :focus-visible {
   outline: 2px solid var(--board-accent); outline-offset: 2px;
 }
-.mek-project-board-columns > section,.mek-project-board-archived { display: grid; align-content: start; gap: 7px; border-radius: 10px; min-width: 0; background: var(--board-hover); padding: 8px; }
-.mek-project-board h2,.mek-board-expanded h2 { font-size: 13px; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
-.mek-project-board-columns h2 { display: flex; justify-content: space-between; gap: 5px; align-items: center; }
-.mek-project-board-columns h2 span { font-size: 11px; color: var(--board-muted); font-variant-numeric: tabular-nums; }
+.mek-project-board h2,.mek-board-expanded h2 { font-size: 14px; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.mek-board-head,.mek-board-tools,.mek-board-filters { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.mek-board-head { flex-wrap: wrap; justify-content: space-between; gap: 10px 18px; padding-block: 2px 4px; }
+.mek-board-project-identity { display: grid; align-content: start; justify-items: start; min-width: 0; flex: 1 1 160px; }
+.mek-board-project-summary { margin: 2px 0 0; color: var(--board-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mek-board-head .mek-project-board-project {
+  display: flex; align-items: center; gap: 8px; max-width: 100%;
+  color: var(--board-muted); font-size: 13px; white-space: nowrap;
+}
+.mek-board-head .mek-project-board-project select {
+  width: auto; flex: 0 1 auto; max-width: 100%; min-width: 0; min-height: 34px;
+  color: var(--board-fg); font-size: clamp(19px, 2vw, 25px); line-height: 1.2; font-weight: 650; letter-spacing: -.025em;
+  padding: 3px 2px; background: transparent; border-color: transparent; cursor: pointer;
+}
+.mek-board-head .mek-project-board-project select:hover { background: var(--board-faint); }
+.mek-board-tools { flex: none; margin-inline-start: auto; }
+.mek-board-tools button,.mek-board-filters button,.mek-board-drawer > header button { min-height: 34px; }
+.mek-board-tools button:not([data-primary]),.mek-board-drawer > header button {
+  display: inline-grid; place-items: center; min-width: 32px; padding: 6px;
+  color: var(--board-muted); border-color: transparent; background: transparent;
+}
+.mek-board-tools button[data-primary] { padding-inline: 12px; font-weight: 600; }
+.mek-board-tools button svg,.mek-board-filters svg { vertical-align: middle; }
+.mek-board-drawer > header button { font-size: 21px; line-height: 1; }
+.mek-board-filters { flex-wrap: wrap; padding-block: 4px 12px; border-bottom: 1px solid var(--board-line); }
+.mek-board-filters input[type=search] { flex: 1 1 125px; max-width: 300px; min-height: 34px; border-color: var(--board-line); }
+.mek-board-filters button { border-color: transparent; color: var(--board-muted); }
+.mek-board-filters button[aria-pressed=true] { background: var(--board-accent-wash); color: var(--board-accent); border-color: transparent; }
+.mek-board-workspace,.mek-board-list,.mek-board-inspector { min-width: 0; }
+.mek-board-list { display: grid; align-content: start; gap: 14px; }
+.mek-project-board-columns { align-items: start; gap: 14px; grid-template-columns: minmax(0,1fr); }
+.mek-project-board-columns > section,.mek-project-board-archived {
+  --lane-tone: #7887ae;
+  display: grid; align-content: start; gap: 8px; min-width: 0;
+  border-radius: 12px; padding: 12px; background: color-mix(in srgb, var(--lane-tone) 7%, var(--board-bg));
+}
+.mek-project-board-columns > [data-board-column=doing] { --lane-tone: #517dcf; }
+.mek-project-board-columns > [data-board-column=review] { --lane-tone: #ad823b; }
+.mek-project-board-columns > [data-board-column=done] {
+  --lane-tone: #34886c;
+  grid-column: 1 / -1; gap: 0; padding: 0; background: transparent;
+}
+.mek-project-board-columns > [data-board-column=done] > h2 { padding: 6px 2px 9px; justify-content: flex-start; gap: 8px; }
+[data-board-column=done] > h2 .mek-board-count { background: var(--board-faint); }
+.mek-board-workspace[data-selected=false] [data-board-column=done] > .mek-project-board-card {
+  grid-template-columns: 16px minmax(0,1fr) auto; align-items: center; gap: 8px;
+  min-height: 39px; box-sizing: border-box; padding: 7px 5px; border: 0; border-top: 1px solid var(--board-line);
+  border-radius: 0; box-shadow: none; background: transparent;
+}
+.mek-board-workspace[data-selected=false] [data-board-column=done] > .mek-project-board-card:hover { background: var(--board-faint); }
+.mek-board-workspace[data-selected=false] [data-board-column=done] .mek-project-board-card::before {
+  content: ''; width: 8px; height: 4px; justify-self: center; transform: translateY(-1px) rotate(-45deg);
+  border-inline-start: 1.7px solid var(--lane-tone); border-bottom: 1.7px solid var(--lane-tone);
+}
+.mek-board-workspace[data-selected=false] [data-board-column=done] .mek-project-board-card-title { display: block; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+.mek-board-workspace[data-selected=false] [data-board-column=done] .mek-board-card-meta { justify-content: end; max-width: 150px; text-align: end; }
+.mek-board-workspace[data-selected=false] [data-board-column=done] .mek-board-more { margin-top: 4px; justify-self: start; }
+.mek-project-board-columns > section:not([data-board-column=done]) > .mek-board-empty {
+  display: grid; place-items: center; min-height: 42px; border: 1px dashed color-mix(in srgb, var(--lane-tone) 35%, transparent); border-radius: 8px;
+}
+.mek-project-board-columns h2 {
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: 0 2px 2px; font-size: 14px; line-height: 22px;
+}
+.mek-board-lane-title { display: inline-flex; align-items: center; gap: 8px; }
+.mek-board-lane-title::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lane-tone); flex: none; }
+.mek-board-count { min-width: 20px; text-align: center; padding-inline: 3px; border-radius: 5px; background: var(--board-bg); color: var(--board-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mek-board-empty { margin: 0; padding: 8px 5px; color: var(--board-muted); font-size: 12px; }
 .mek-project-board-card {
-  display: grid; gap: 5px; align-content: start; min-width: 0; background: var(--board-bg);
-  border: 1px solid var(--board-border); border-radius: 8px; padding: 6px;
+  position: relative; display: grid; gap: 7px; align-content: start; min-width: 0; background: var(--board-bg);
+  border: 1px solid var(--board-line); border-radius: 8px; padding: 10px; box-shadow: 0 1px 2px color-mix(in srgb, var(--board-fg) 4%, transparent);
 }
+.mek-project-board-card:has(.mek-project-board-card-title:hover),.mek-project-board-card:focus-within { border-color: var(--board-accent); }
+.mek-project-board-card[data-selected=true] { background: var(--board-accent-wash); border-color: var(--board-accent); }
 .mek-project-board .mek-project-board-card-title,.mek-board-expanded .mek-project-board-card-title {
-  font-weight: 600; text-align: start; border: 0; white-space: normal; padding: 4px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0;
+  padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--board-fg);
+  font-size: 14px; line-height: 1.45; font-weight: 600; text-align: start; white-space: normal; overflow-wrap: anywhere;
 }
+.mek-project-board-card-title::after { content: ''; position: absolute; inset: 0; }
+.mek-project-board-card .mek-project-board-actions { position: relative; z-index: 1; justify-self: start; }
 .mek-project-board-card small,.mek-project-board-muted,.mek-project-board-subtitle { color: var(--board-muted); }
-.mek-project-board-card small { padding-inline: 4px; overflow-wrap: anywhere; }
+.mek-board-card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: var(--board-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.mek-board-attention { color: var(--board-fg); box-shadow: inset 2px 0 #c98b24; padding-inline-start: 6px; }
+.mek-board-list button.mek-board-more { justify-self: stretch; min-height: 30px; border-color: transparent; background: transparent; color: var(--board-muted); font-size: 12px; }
+.mek-board-list button.mek-board-more:hover { background: var(--board-bg); color: var(--board-fg); }
+.mek-board-history-section { padding-block-start: 6px; border-top: 1px solid var(--board-line); }
+.mek-board-history-section > button { border: 0; color: var(--board-muted); }
+.mek-board-history { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; padding-block: 8px; }
+.mek-board-history select { max-width: 100%; }
 .mek-project-board-detail { max-width: 620px; width: 100%; justify-self: center; }
 .mek-project-board-detail h2 { font-size: 17px; }
 .mek-project-board-detail > button { justify-self: start; }
@@ -175,17 +264,109 @@ var styles = `
 .mek-project-board-error { color: var(--board-error); }
 .mek-project-board-history summary { cursor: pointer; }
 .mek-project-board-history time { margin-inline-start: 6px; color: var(--board-muted); font-size: 11px; }
-.mek-project-board-content { container: mek-board-content / inline-size; }
-@container mek-board-content (min-width: 540px) {
-  .mek-project-board-columns { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.mek-project-board-content { container: mek-board-content / inline-size; gap: 12px; }
+.mek-board-workspace[data-selected=true] > .mek-board-list { display: none; }
+@container mek-board-content (max-width: 779px) {
+  .mek-project-board-content[data-detail=true] > .mek-board-head,
+  .mek-project-board-content[data-detail=true] > .mek-board-filters { display: none; }
 }
-@container mek-board-content (min-width: 960px) {
-  .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); }
+@container mek-board-content (min-width: 650px) {
+  .mek-project-board-columns { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px 12px; }
+  .mek-board-workspace[data-selected=false] [data-board-column]:not([data-board-column=done]) { min-height: 112px; box-sizing: border-box; }
 }
-.mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); align-items: stretch; }
-.mek-board-expanded .mek-project-board-columns > section { min-height: 115px; }
-@media(max-width: 760px) { .mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@media(max-width: 470px) { .mek-board-expanded .mek-project-board-columns { grid-template-columns: minmax(0,1fr); } }
+@container mek-board-content (min-width: 780px) {
+  .mek-board-workspace[data-selected=true] {
+    display: grid; grid-template-columns: minmax(240px,.85fr) minmax(0,1.85fr); gap: 18px; align-items: start;
+  }
+  .mek-board-workspace[data-selected=true] > .mek-board-list { display: grid; }
+  .mek-board-workspace[data-selected=true] .mek-project-board-columns { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .mek-board-workspace[data-selected=true] .mek-project-board-columns > section { padding: 8px; gap: 5px; }
+  .mek-board-workspace[data-selected=true] .mek-project-board-card { padding: 7px 9px; gap: 3px; }
+  .mek-board-workspace[data-selected=true] .mek-project-board-columns > section > .mek-board-empty { display: none; }
+  .mek-board-workspace[data-selected=true] > .mek-board-list,.mek-board-inspector {
+    max-height: max(280px,calc(100dvh - 200px)); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin;
+  }
+  .mek-board-workspace[data-selected=true] > .mek-board-list { padding-inline-end: 8px; }
+  .mek-board-inspector { border-inline-start: 1px solid var(--board-line); padding: 0 4px 4px 20px; }
+}
+@container mek-board-content (max-width: 539px) {
+  .mek-project-board-columns > section:has(.mek-board-empty) { grid-template-columns: 1fr auto; align-items: center; }
+  .mek-project-board-columns > section:not([data-board-column=done]):has(.mek-board-empty) .mek-board-empty { min-height: 0; padding: 0 6px; border: 0; }
+  .mek-board-workspace[data-selected=false] [data-board-column=done] .mek-board-card-meta { max-width: 90px; }
+  .mek-board-head { gap: 8px; }
+  .mek-board-project-identity { flex-basis: 110px; }
+  .mek-board-project-summary { font-size: 11px; }
+}
+`;
+
+// client/detail-style.js
+var detailStyles = `
+.mek-project-board-detail[data-board-detail] {
+  display: grid; align-content: start; justify-self: start; gap: 20px;
+  box-sizing: border-box; width: 100%; max-width: 860px; min-width: 0;
+  padding: 4px 0 16px; overflow-wrap: anywhere; line-height: 1.55;
+}
+.mek-board-detail-heading,.mek-board-detail-section { display: grid; min-width: 0; align-content: start; gap: 10px; }
+.mek-project-board-detail .mek-board-detail-back,.mek-project-board-detail .mek-board-detail-link {
+  justify-self: start; border-color: transparent; background: transparent; color: var(--board-muted);
+}
+.mek-project-board-detail .mek-board-detail-back { margin-inline-start: -5px; padding: 3px 5px; font-size: 12px; }
+.mek-board-detail-state,.mek-board-detail-owner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--board-muted); }
+.mek-board-detail-state { margin-top: 2px; font-size: 12px; font-weight: 600; }
+.mek-board-detail-state [data-column] { display: inline-flex; align-items: center; gap: 6px; }
+.mek-board-detail-state [data-column]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--board-muted); }
+.mek-board-detail-state [data-column=doing]::before { background: var(--board-accent); }
+.mek-board-detail-state [data-column=review]::before { background: #ba8126; }
+.mek-board-detail-state [data-column=done]::before { background: #439773; }
+.mek-project-board-detail[data-board-detail] h2 { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 650; letter-spacing: -.015em; }
+.mek-board-detail-owner { font-size: 13px; }
+.mek-board-detail-owner strong { font-weight: 550; color: var(--board-fg); }
+.mek-board-detail-controls { gap: 6px; }
+.mek-board-detail-controls:empty { display: none; }
+.mek-board-detail-controls button { min-height: 32px; }
+.mek-board-detail-section { gap: 7px; padding-top: 16px; border-top: 1px solid var(--board-border); }
+.mek-board-detail-section h3,.mek-board-detail-section h4 { margin: 0; }
+.mek-board-detail-section h3 { font-size: 14px; font-weight: 650; }
+.mek-board-detail-section h4 { font-size: 12px; font-weight: 600; color: var(--board-muted); }
+.mek-board-detail-section p,.mek-board-detail-section li { font-size: 14px; }
+.mek-project-board-detail .mek-board-detail-section ul { margin: 0; padding-inline-start: 20px; }
+.mek-board-detail-section li+li { margin-top: 4px; }
+.mek-board-detail-section li::marker { color: var(--board-muted); }
+.mek-board-detail-result { padding: 14px 16px; background: var(--board-hover); border: 0; border-radius: 10px; }
+.mek-board-detail-notice { color: var(--board-muted); font-size: 12px; }
+.mek-board-detail-footer { border-top: 1px solid var(--board-border); padding-top: 8px; }
+`;
+
+// client/form-style.js
+var formStyles = `
+.mek-project-board-form.mek-board-editor {
+  box-sizing: border-box; container-type: inline-size;
+  width: 100%; max-width: 760px; min-width: 0; justify-self: start;
+  gap: 18px; padding: 16px; border: 1px solid var(--board-border);
+  border-radius: 12px; background: var(--board-bg); color: var(--board-fg);
+}
+.mek-board-editor .mek-board-editor-head { display: grid; gap: 5px; }
+.mek-board-editor .mek-board-editor-head h2 { margin: 0; font-weight: 650; font-size: 19px; line-height: 1.4; }
+.mek-board-editor .mek-board-editor-head p { margin: 0; line-height: 1.55; color: var(--board-muted); }
+.mek-board-field-pair,.mek-board-field-stack { display: grid; align-content: start; align-items: start; gap: 12px; min-width: 0; }
+.mek-project-board-form.mek-board-editor label { gap: 6px; min-width: 0; font-size: 13px; font-weight: 550; color: var(--board-fg); }
+.mek-board-editor :is(input:not([type=checkbox]),select,textarea) { width: 100%; min-height: 36px; font-size: 14px; font-weight: 400; line-height: 1.45; }
+.mek-board-editor input.mek-board-title-field { font-size: 16px; font-weight: 550; }
+.mek-board-editor .mek-board-repeat-auto { display: flex; }
+.mek-board-editor .mek-board-repeat-auto input { flex: none; width: auto; }
+.mek-board-extra-fields { min-width: 0; border-block: 1px solid var(--board-border); }
+.mek-board-extra-fields > summary { cursor: pointer; padding-block: 12px; font-weight: 550; }
+.mek-board-extra-fields > div { padding: 0 0 14px; }
+.mek-board-dependencies { border: 0; padding: 0; margin: 0; min-width: 0; }
+.mek-board-dependencies legend { padding: 0; font-weight: 550; font-size: 13px; }
+.mek-board-dependencies > div { display: grid; gap: 2px; margin-top: 6px; max-height: 9rem; overflow: auto; }
+.mek-board-editor .mek-board-dependencies label { display: flex; align-items: baseline; gap: 8px; padding: 4px; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
+.mek-board-dependencies input[type=checkbox] { flex: none; margin: 0; accent-color: var(--board-accent); }
+.mek-board-editor .mek-board-form-footer { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.mek-board-form-footer button { min-height: 34px; }
+@container (min-width: 540px) {
+  .mek-board-editor > .mek-board-field-pair { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; }
+}
 `;
 
 // client/execution.js
@@ -416,7 +597,7 @@ function BoardSettings({ board, targets, saving, execute, close }) {
     event.preventDefault();
     if (await execute("settings", { revision, defaultExecution: value })) close();
   };
-  return /* @__PURE__ */ import_react2.default.createElement("form", { className: "mek-project-board-form", onSubmit: submit, "aria-label": label("Board settings", "看板设置") }, /* @__PURE__ */ import_react2.default.createElement(ExecutionSelect, { value, update: setValue, targets, sessionAvailable: board.sessionAvailable }), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-actions" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: close }, label("Cancel", "取消")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "submit", disabled: saving || !executionReady(value, targets, board.sessionAvailable), "data-primary": true }, label("Save settings", "保存设置"))));
+  return /* @__PURE__ */ import_react2.default.createElement("form", { className: "mek-project-board-form mek-board-editor", onSubmit: submit, "aria-label": label("Board settings", "看板设置") }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "mek-board-editor-head" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, label("Board settings", "看板设置")), /* @__PURE__ */ import_react2.default.createElement("p", null, label("Cards that inherit this project’s settings use this executor when they start.", "继承项目设置的卡片在开始时使用这里的执行方式。"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement(ExecutionSelect, { value, update: setValue, targets, sessionAvailable: board.sessionAvailable })), /* @__PURE__ */ import_react2.default.createElement("footer", { className: "mek-project-board-actions mek-board-form-footer" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: close }, label("Cancel", "取消")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "submit", disabled: saving || !executionReady(value, targets, board.sessionAvailable), "data-primary": true }, label("Save settings", "保存设置"))));
 }
 function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailable, sessionId, saving, execute, close }) {
   const edit = mode === "edit" || mode === "create";
@@ -451,7 +632,9 @@ function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailab
     if (await execute(mode, { ...card ? { id: card.id, revision: card.revision, botVersion: card.botVersion } : {}, ...payload })) close();
   };
   const unavailable = edit && !executionReady(execution, targets, sessionAvailable);
-  return /* @__PURE__ */ import_react2.default.createElement("form", { className: "mek-project-board-form", onSubmit: submit, "aria-label": label(...actions[mode]) }, edit ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("label", null, label("Card title", "卡片标题"), /* @__PURE__ */ import_react2.default.createElement("input", { autoFocus: true, name: "title", required: true, maxLength: 240, defaultValue: card?.title })), /* @__PURE__ */ import_react2.default.createElement("label", null, label("Instructions", "任务说明"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "instruction", rows: 3, defaultValue: card?.instruction })), /* @__PURE__ */ import_react2.default.createElement("label", null, label("Acceptance criteria", "验收要求"), /* @__PURE__ */ import_react2.default.createElement(
+  const title = label(...actions[mode]);
+  const hasRequirements = Boolean(card?.criteria?.length || card?.attachments?.length || card?.dependencies?.length);
+  return /* @__PURE__ */ import_react2.default.createElement("form", { className: "mek-project-board-form mek-board-editor", onSubmit: submit, "aria-label": title }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "mek-board-editor-head" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, title)), edit ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement("label", null, label("Card title", "卡片标题"), /* @__PURE__ */ import_react2.default.createElement("input", { autoFocus: true, className: "mek-board-title-field", name: "title", required: true, maxLength: 240, defaultValue: card?.title })), /* @__PURE__ */ import_react2.default.createElement("label", null, label("Instructions", "任务说明"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "instruction", rows: 3, defaultValue: card?.instruction }))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-pair" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement(ExecutionSelect, { value: execution, update: setExecution, targets, defaultExecution, sessionAvailable, inherit: true })), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement(RepeatFields, { initial: card?.repeat, canAutoStart: effective.mode !== "manual" && executionReady(effective, targets, sessionAvailable) }))), /* @__PURE__ */ import_react2.default.createElement("details", { className: "mek-board-extra-fields", open: hasRequirements || void 0 }, /* @__PURE__ */ import_react2.default.createElement("summary", null, label("Acceptance criteria, inputs & prerequisites", "验收要求、材料与前置任务")), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement("label", null, label("Acceptance criteria", "验收要求"), /* @__PURE__ */ import_react2.default.createElement(
     "textarea",
     {
       name: "criteria",
@@ -467,7 +650,15 @@ function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailab
       defaultValue: card?.attachments?.join("\n"),
       placeholder: label("One file path or reference per line", "每行一个文件路径或引用")
     }
-  )), dependencyChoices.length > 0 && /* @__PURE__ */ import_react2.default.createElement("label", null, label("Prerequisite cards", "前置卡片"), /* @__PURE__ */ import_react2.default.createElement("select", { name: "dependency", multiple: true, defaultValue: card?.dependencies ?? [] }, dependencyChoices.map((item) => /* @__PURE__ */ import_react2.default.createElement("option", { key: item.id, value: item.id }, item.title)))), /* @__PURE__ */ import_react2.default.createElement(ExecutionSelect, { value: execution, update: setExecution, targets, defaultExecution, sessionAvailable, inherit: true }), /* @__PURE__ */ import_react2.default.createElement(RepeatFields, { initial: card?.repeat, canAutoStart: effective.mode !== "manual" && executionReady(effective, targets, sessionAvailable) }), sessionId && mode === "create" && /* @__PURE__ */ import_react2.default.createElement("small", null, label("Links to this conversation", "关联当前会话"))) : mode === "return" ? /* @__PURE__ */ import_react2.default.createElement("label", null, label("Changes needed", "需要修改什么"), /* @__PURE__ */ import_react2.default.createElement("textarea", { autoFocus: true, required: true, name: "feedback", rows: 4 })) : /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("label", null, label("Result summary", "结果摘要"), /* @__PURE__ */ import_react2.default.createElement("textarea", { autoFocus: true, name: "summary", rows: 3, defaultValue: mode === "accept" ? card?.report?.summary : void 0, required: mode === "submit" })), /* @__PURE__ */ import_react2.default.createElement("label", null, label("Evidence reviewed", "验证依据"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "evidence", rows: 3, defaultValue: mode === "accept" ? card?.report?.evidence : void 0, required: mode === "submit" })), mode === "submit" && /* @__PURE__ */ import_react2.default.createElement("label", null, label("Artifacts", "交付物"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "artifacts", rows: 2, placeholder: label("One reference per line", "每行一份交付物引用") }))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-actions" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: close }, label("Cancel", "取消")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "submit", disabled: saving || unavailable, "data-primary": true }, label(...actions[mode]))));
+  )), dependencyChoices.length > 0 && /* @__PURE__ */ import_react2.default.createElement("fieldset", { className: "mek-board-dependencies" }, /* @__PURE__ */ import_react2.default.createElement("legend", null, label("Prerequisite cards", "前置卡片")), /* @__PURE__ */ import_react2.default.createElement("div", null, dependencyChoices.map((item) => /* @__PURE__ */ import_react2.default.createElement("label", { key: item.id }, /* @__PURE__ */ import_react2.default.createElement(
+    "input",
+    {
+      type: "checkbox",
+      name: "dependency",
+      value: item.id,
+      defaultChecked: card?.dependencies?.includes(item.id)
+    }
+  ), /* @__PURE__ */ import_react2.default.createElement("span", null, item.title))))))), sessionId && mode === "create" && /* @__PURE__ */ import_react2.default.createElement("small", { className: "mek-project-board-muted" }, label("Links to this conversation", "关联当前会话"))) : mode === "return" ? /* @__PURE__ */ import_react2.default.createElement("label", null, label("Changes needed", "需要修改什么"), /* @__PURE__ */ import_react2.default.createElement("textarea", { autoFocus: true, required: true, name: "feedback", rows: 4 })) : /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-field-stack" }, /* @__PURE__ */ import_react2.default.createElement("label", null, label("Result summary", "结果摘要"), /* @__PURE__ */ import_react2.default.createElement("textarea", { autoFocus: true, name: "summary", rows: 3, defaultValue: mode === "accept" ? card?.report?.summary : void 0, required: mode === "submit" || !card?.report?.summary })), /* @__PURE__ */ import_react2.default.createElement("label", null, label("Evidence reviewed", "验证依据"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "evidence", rows: 3, defaultValue: mode === "accept" ? card?.report?.evidence : void 0, required: mode === "submit" || !card?.report?.evidence })), mode === "submit" && /* @__PURE__ */ import_react2.default.createElement("label", null, label("Artifacts", "交付物"), /* @__PURE__ */ import_react2.default.createElement("textarea", { name: "artifacts", rows: 2, placeholder: label("One reference per line", "每行一份交付物引用") }))), /* @__PURE__ */ import_react2.default.createElement("footer", { className: "mek-project-board-actions mek-board-form-footer" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: close }, label("Cancel", "取消")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "submit", disabled: saving || unavailable, "data-primary": true }, mode === "edit" ? label("Save changes", "保存修改") : title)));
 }
 function CardHistory({ card }) {
   if (!card.history?.length) return null;
@@ -498,18 +689,19 @@ function CardQuestion({ card, saving, execute }) {
 }
 function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, select, back }) {
   const [editing, setEditing] = (0, import_react2.useState)(null);
-  const action = (mode, standalone = false) => /* @__PURE__ */ import_react2.default.createElement(
+  const action = (mode, primary = false) => /* @__PURE__ */ import_react2.default.createElement(
     "button",
     {
       type: "button",
       disabled: saving,
-      "data-primary": standalone || void 0,
+      "data-primary": primary || void 0,
       onClick: () => setEditing({ mode, card })
     },
     label(...actions[mode])
   );
   const dependencies = card.dependencies?.flatMap((id2) => cards.find((item) => item.id === id2) ?? []);
   const external = card.external === true;
+  const canChange = !external && !card.archivedAt && !card.pendingAction && !editing;
   const { configured, effective } = executionFor(card, defaultExecution);
   const move = (endpoint) => void execute(endpoint, {
     id: card.id,
@@ -518,15 +710,21 @@ function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable,
   });
   const startBlocked = !executionReady(effective, targets, sessionAvailable);
   const sourceSession = card.originSessionId ?? card.sessionId;
-  return /* @__PURE__ */ import_react2.default.createElement("article", { className: "mek-project-board-detail", "data-board-detail": card.id }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: back }, label("Back to board", "返回看板")), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-subtitle" }, /* @__PURE__ */ import_react2.default.createElement("span", null, status(card.column)), card.archivedAt && /* @__PURE__ */ import_react2.default.createElement("span", null, label("Archived", "已归档"))), /* @__PURE__ */ import_react2.default.createElement("h2", null, card.title), card.instruction && card.instruction !== card.title && /* @__PURE__ */ import_react2.default.createElement("p", null, card.instruction), /* @__PURE__ */ import_react2.default.createElement("dl", { className: "mek-project-board-execution" }, /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("dt", null, label("Execution source", "执行来源")), /* @__PURE__ */ import_react2.default.createElement("dd", null, configured.mode === "inherit" ? label("Project default", "继承项目默认") : label("Set on this card", "卡片单独设置"))), /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("dt", null, label("Execution mode", "实际执行方式")), /* @__PURE__ */ import_react2.default.createElement("dd", null, executionLabel(effective, targets, card.column === "todo")))), /* @__PURE__ */ import_react2.default.createElement(
-    RepeatDetails,
+  const sourceTask = external && card.targetId && openBotTask;
+  const executor = executionLabel(effective, targets, card.column === "todo");
+  const report = card.report;
+  return /* @__PURE__ */ import_react2.default.createElement("article", { className: "mek-project-board-detail", "data-board-detail": card.id }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "mek-board-detail-heading" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-board-detail-back", onClick: back }, /* @__PURE__ */ import_react2.default.createElement("span", { "aria-hidden": "true" }, "←"), " ", label("Back to board", "返回看板")), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-detail-state" }, /* @__PURE__ */ import_react2.default.createElement("span", { "data-column": card.column }, status(card.column)), card.archivedAt && /* @__PURE__ */ import_react2.default.createElement("span", null, label("Archived", "已归档"))), /* @__PURE__ */ import_react2.default.createElement("h2", { tabIndex: -1 }, card.title), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-detail-owner" }, /* @__PURE__ */ import_react2.default.createElement("span", null, label("Execution", "执行方式")), /* @__PURE__ */ import_react2.default.createElement("strong", null, executor), !external && configured.mode === "inherit" && /* @__PURE__ */ import_react2.default.createElement("span", null, "· ", label("Project default", "项目默认"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-actions mek-board-detail-controls" }, sourceTask && /* @__PURE__ */ import_react2.default.createElement(
+    "button",
     {
-      card,
-      select,
-      saving,
-      stop: () => move("stop-repeat")
-    }
-  ), sourceSession && sourceSession !== card.executionSessionId && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => openSession(sourceSession) }, label("Open source conversation", "查看原会话"), " ↗"), card.executionSessionId && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => openSession(card.executionSessionId) }, label("Open execution conversation", "查看执行会话"), " ↗"), external && card.targetId && openBotTask && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => openBotTask(card.targetId, card.sourceId ?? card.id.replace(/^bot:/, "")) }, label("Open Bot tasks", "查看 Bot 任务"), " ↗"), card.attachments?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", null, /* @__PURE__ */ import_react2.default.createElement("strong", null, label("Inputs", "输入引用")), /* @__PURE__ */ import_react2.default.createElement("ul", null, card.attachments.map((item) => /* @__PURE__ */ import_react2.default.createElement("li", { key: item }, item)))), dependencies?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", null, /* @__PURE__ */ import_react2.default.createElement("strong", null, label("Prerequisites", "前置任务")), /* @__PURE__ */ import_react2.default.createElement("ul", null, dependencies.map((item) => /* @__PURE__ */ import_react2.default.createElement("li", { key: item.id }, item.title, " · ", status(item.column))))), card.criteria?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", null, /* @__PURE__ */ import_react2.default.createElement("strong", null, label("Acceptance criteria", "验收要求")), /* @__PURE__ */ import_react2.default.createElement("ul", null, card.criteria.map((item, index) => /* @__PURE__ */ import_react2.default.createElement("li", { key: index }, item)))), card.report && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-project-board-report" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, label("Result", "交付结果")), card.report.summary && /* @__PURE__ */ import_react2.default.createElement("p", null, card.report.summary), card.report.evidence && /* @__PURE__ */ import_react2.default.createElement("p", null, card.report.evidence), card.report.artifacts?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("ul", null, card.report.artifacts.map((item, index) => /* @__PURE__ */ import_react2.default.createElement("li", { key: index }, typeof item === "string" ? item : item.label ?? item.path)))), card.pendingAction && !external && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: () => move(card.pendingAction) }, label("Retry pending action", "重试待确认操作")), card.decision && !external && !card.pendingAction && /* @__PURE__ */ import_react2.default.createElement(CardQuestion, { key: card.decision.id, card, saving, execute }), editing ? /* @__PURE__ */ import_react2.default.createElement(
+      type: "button",
+      "data-primary": true,
+      "aria-label": label("Open Bot tasks", "查看 Bot 任务"),
+      onClick: () => openBotTask(card.targetId, card.sourceId ?? card.id.replace(/^bot:/, ""))
+    },
+    label("Open task in Bot", "在 Bot 中打开任务"),
+    " ",
+    /* @__PURE__ */ import_react2.default.createElement("span", { "aria-hidden": "true" }, "↗")
+  ), card.pendingAction && !external && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "data-primary": true, disabled: saving, onClick: () => move(card.pendingAction) }, label("Retry pending action", "重试待确认操作")), canChange && card.column === "todo" && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving || startBlocked || card.blockedBy?.length > 0, "data-primary": true, onClick: () => move("start") }, label("Start", "开始")), action("edit")), canChange && card.column === "doing" && effective.mode !== "bot" && action("submit", true), canChange && card.column === "review" && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, action("accept", true), action("return")), card.executionSessionId && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-board-detail-link", onClick: () => openSession(card.executionSessionId) }, label("Open execution conversation", "查看执行会话"), " ", /* @__PURE__ */ import_react2.default.createElement("span", { "aria-hidden": "true" }, "↗")), sourceSession && sourceSession !== card.executionSessionId && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-board-detail-link", onClick: () => openSession(sourceSession) }, label("Open source conversation", "查看原会话"), " ", /* @__PURE__ */ import_react2.default.createElement("span", { "aria-hidden": "true" }, "↗"))), canChange && card.column === "todo" && card.blockedBy?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-board-detail-notice" }, label("Waiting for prerequisites", "等待前置任务"), " · ", card.blockedBy.map((item) => item.title).join("、")), canChange && card.column === "todo" && startBlocked && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-board-detail-notice" }, label("Choose an available executor to start this card.", "请编辑卡片，选择可用的执行方式。"))), editing && /* @__PURE__ */ import_react2.default.createElement(
     CardForm,
     {
       key: editing.mode,
@@ -540,74 +738,162 @@ function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable,
       execute,
       close: () => setEditing(null)
     }
-  ) : !card.archivedAt && !external && !card.pendingAction && /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-actions" }, card.column === "todo" && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, action("edit"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving || startBlocked || card.blockedBy?.length > 0, "data-primary": true, onClick: () => move("start") }, label("Start", "开始"))), card.column === "doing" && effective.mode !== "bot" && action("submit", true), card.column === "review" && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, action("return"), action("accept", true)), (card.column === "todo" || card.column === "done") && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: saving, onClick: () => move("archive") }, card.repeat ? label("Archive and stop repeating", "归档并停止重复") : label("Archive", "归档"))), /* @__PURE__ */ import_react2.default.createElement(CardHistory, { card }));
+  ), card.decision && !external && !card.pendingAction && /* @__PURE__ */ import_react2.default.createElement(CardQuestion, { key: card.decision.id, card, saving, execute }), report && (report.summary || report.evidence || report.artifacts?.length > 0) && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-detail-section mek-board-detail-result" }, /* @__PURE__ */ import_react2.default.createElement("h3", null, label("Result", "交付结果")), report.summary && /* @__PURE__ */ import_react2.default.createElement("p", null, report.summary), report.evidence && /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("h4", null, label("Evidence", "验证依据")), /* @__PURE__ */ import_react2.default.createElement("p", null, report.evidence)), report.artifacts?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("h4", null, label("Artifacts", "交付物")), /* @__PURE__ */ import_react2.default.createElement("ul", null, report.artifacts.map((item, index) => /* @__PURE__ */ import_react2.default.createElement("li", { key: index }, typeof item === "string" ? item : item.label ?? item.path))))), card.instruction && card.instruction !== card.title && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-detail-section" }, /* @__PURE__ */ import_react2.default.createElement("h3", null, label("Instructions", "任务说明")), /* @__PURE__ */ import_react2.default.createElement("p", null, card.instruction)), card.criteria?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-detail-section" }, /* @__PURE__ */ import_react2.default.createElement("h3", null, label("Acceptance criteria", "验收要求")), /* @__PURE__ */ import_react2.default.createElement("ul", null, card.criteria.map((item, index) => /* @__PURE__ */ import_react2.default.createElement("li", { key: index }, item)))), dependencies?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-detail-section" }, /* @__PURE__ */ import_react2.default.createElement("h3", null, label("Prerequisites", "前置任务")), /* @__PURE__ */ import_react2.default.createElement("ul", null, dependencies.map((item) => /* @__PURE__ */ import_react2.default.createElement("li", { key: item.id }, item.title, " · ", status(item.column))))), card.attachments?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-detail-section" }, /* @__PURE__ */ import_react2.default.createElement("h3", null, label("Inputs", "输入引用")), /* @__PURE__ */ import_react2.default.createElement("ul", null, card.attachments.map((item) => /* @__PURE__ */ import_react2.default.createElement("li", { key: item }, item)))), /* @__PURE__ */ import_react2.default.createElement(RepeatDetails, { card, select, saving, stop: () => move("stop-repeat") }), /* @__PURE__ */ import_react2.default.createElement(CardHistory, { card }), canChange && ["todo", "done"].includes(card.column) && /* @__PURE__ */ import_react2.default.createElement("footer", { className: "mek-board-detail-footer" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-board-detail-link", disabled: saving, onClick: () => move("archive") }, card.repeat ? label("Archive and stop repeating", "归档并停止重复") : label("Archive", "归档"))));
 }
-function Card({ item, select, draggable, drag, drop, endDrag, shift, busy, start, startBlocked, execution }) {
+function Card({ item, select, selected, draggable, drag, drop, endDrag, shift, busy, start, startBlocked, execution }) {
+  const attention = item.waitForUser || item.decision ? label("Needs your answer", "等你回复") : item.blockedBy?.length ? label("Waiting on prerequisites", "等待前置任务") : "";
   return /* @__PURE__ */ import_react2.default.createElement(
     "article",
     {
       className: "mek-project-board-card",
       "data-board-card": item.id,
+      "data-selected": selected || void 0,
       draggable,
       onDragStart: draggable ? (event) => drag(event, item.id) : void 0,
       onDragEnd: endDrag,
       onDragOver: draggable ? (event) => event.preventDefault() : void 0,
-      onDrop: draggable ? (event) => drop(event, item.id) : void 0
+      onDrop: draggable ? drop : void 0
     },
-    /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-project-board-card-title", onClick: select }, item.title),
-    item.repeat && /* @__PURE__ */ import_react2.default.createElement("small", null, repeatLabel(item.repeat)),
-    execution && /* @__PURE__ */ import_react2.default.createElement("small", null, label("Execution", "执行"), " · ", execution),
-    item.report?.summary && /* @__PURE__ */ import_react2.default.createElement("small", null, item.report.summary),
-    item.waitForUser && /* @__PURE__ */ import_react2.default.createElement("small", null, label("Needs your answer", "等你回复")),
-    item.external && /* @__PURE__ */ import_react2.default.createElement("small", null, label("Linked Bot task", "关联的 Bot 任务")),
-    item.blockedBy?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("small", null, label("Waiting for ", "等待 "), item.blockedBy.map((entry) => entry.title).join(" · ")),
+    /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-project-board-card-title", "aria-current": selected || void 0, onClick: select }, item.title),
+    /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-card-meta" }, attention && /* @__PURE__ */ import_react2.default.createElement("small", { className: "mek-board-attention" }, attention), execution && /* @__PURE__ */ import_react2.default.createElement("small", null, execution), item.repeat && /* @__PURE__ */ import_react2.default.createElement("small", null, repeatLabel(item.repeat))),
     draggable && /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-actions" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: busy || startBlocked || item.blockedBy?.length > 0, onClick: start }, label("Start", "开始")), shift && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-label": label("Move earlier", "向前移动"), disabled: !shift.earlier || busy, onClick: () => shift.move(-1) }, "↑"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-label": label("Move later", "向后移动"), disabled: !shift.later || busy, onClick: () => shift.move(1) }, "↓")))
   );
 }
-function ProjectCards({ data, sessionId, tools, openSession, openBotTask, renderTimeline }) {
+var toolPaths = {
+  settings: "M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6",
+  expand: "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5",
+  collapse: "M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5",
+  refresh: "M20 7v5h-5M4.8 9a7.5 7.5 0 0 1 12.6-3L20 9M4 17v-5h5m10.2 3a7.5 7.5 0 0 1-12.6 3L4 15"
+};
+function ToolButton({ name, icon, onClick, pressed }) {
+  return /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "mek-board-tool", "aria-label": name, title: name, "aria-expanded": pressed, onClick }, /* @__PURE__ */ import_react2.default.createElement("svg", { "aria-hidden": "true", width: "17", height: "17", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.7", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ import_react2.default.createElement("path", { d: toolPaths[icon] })));
+}
+var donePageSize = 6;
+function recentTime(card) {
+  const raw = card.acceptedAt ?? card.history?.findLast((event) => event.event === "accepted")?.at ?? card.updatedAt ?? card.createdAt;
+  return (typeof raw === "number" ? raw : Date.parse(raw)) || 0;
+}
+function ProjectCards({ data, sessionId, tools, openSession, openBotTask, renderTimeline, projectPicker, expanded, expand }) {
   const { error, saving, mutate, refresh } = tools;
-  const [expanded, expand] = (0, import_react2.useState)(false);
   const [active, select] = (0, import_react2.useState)("");
-  const [create, setCreate] = (0, import_react2.useState)(false);
-  const [settings, setSettings] = (0, import_react2.useState)(false);
+  const [form, setForm] = (0, import_react2.useState)("");
   const [includeArchived, toggleArchived] = (0, import_react2.useState)(false);
   const [needsMe, toggleNeedsMe] = (0, import_react2.useState)(false);
   const [query, setQuery] = (0, import_react2.useState)("");
+  const [doneLimit, setDoneLimit] = (0, import_react2.useState)(donePageSize);
   const dragged = (0, import_react2.useRef)("");
-  const focus = (0, import_react2.useRef)(null);
+  const root = (0, import_react2.useRef)(null);
+  const inspector = (0, import_react2.useRef)(null);
+  const returnTo = (0, import_react2.useRef)(null);
   const cards = data.cards ?? empty;
   const targets = data.botTargets ?? empty;
   const defaultExecution = data.defaultExecution ?? { mode: "manual" };
   const sessionAvailable = data.sessionAvailable !== false;
   const selected = cards.find((item) => item.id === active);
-  const backlog = cards.filter((item) => item.column === "todo" && !item.archivedAt && !item.external && !item.pendingAction);
-  const execute = (endpoint, payload) => mutate(endpoint, payload);
-  const start = (card, execution) => void execute("start", { id: card.id, revision: card.revision, expectedExecution: execution });
+  const backlog = cards.filter((card) => card.column === "todo" && !card.archivedAt && !card.external && !card.pendingAction);
+  const scroller = () => root.current?.closest(".mek-board-expanded, .mek-project-board");
+  const openCard = (id2, fromList = false) => {
+    if (fromList) returnTo.current = { id: id2, scroll: scroller()?.scrollTop ?? 0 };
+    select(id2);
+  };
+  (0, import_react2.useLayoutEffect)(() => {
+    if (!active || !inspector.current) return;
+    inspector.current.scrollTop = 0;
+    inspector.current.focus({ preventScroll: true });
+    const list = root.current.querySelector(".mek-board-list");
+    const panel = scroller();
+    if (panel && (!list?.getClientRects().length || inspector.current.getBoundingClientRect().top < panel.getBoundingClientRect().top)) panel.scrollTo(0, 0);
+  }, [active, expanded]);
+  const back = () => {
+    select("");
+    const target = returnTo.current;
+    requestAnimationFrame(() => {
+      if (target) scroller()?.scrollTo(0, target.scroll);
+      const card = target && root.current?.querySelector(`[data-board-card="${CSS.escape(target.id)}"] .mek-project-board-card-title`);
+      const destination = card ?? root.current?.querySelector("input[type=search]");
+      destination?.focus({ preventScroll: true });
+    });
+  };
   const reorder = (id2, destination) => {
-    const index = backlog.findIndex((item2) => item2.id === id2);
+    const index = backlog.findIndex((item) => item.id === id2);
     if (saving || index < 0 || destination < 0 || destination >= backlog.length || index === destination) return;
-    const ids = backlog.map((item2) => item2.id);
-    const [item] = ids.splice(index, 1);
-    ids.splice(destination, 0, item);
-    void execute("reorder", { revision: data.revision, ids });
+    const ids = backlog.map((item) => item.id);
+    ids.splice(destination, 0, ...ids.splice(index, 1));
+    void mutate("reorder", { revision: data.revision, ids });
   };
-  const clearDrag = () => {
-    dragged.current = "";
-  };
+  const openCount = cards.filter((card) => !card.archivedAt && card.column !== "done").length;
+  const doneCount = cards.filter((card) => !card.archivedAt && card.column === "done").length;
   const queryText = query.trim().toLocaleLowerCase();
-  const shown = queryText ? cards.filter((item) => item.title.toLocaleLowerCase().includes(queryText)) : cards;
-  const visible = (id2) => shown.filter((item) => item.column === id2 && !item.archivedAt && (!needsMe || item.waitForUser || item.column === "review"));
-  const emptyBoard = !cards.some((item) => !item.archivedAt);
-  const archived = includeArchived ? shown.filter((item) => item.archivedAt) : [];
-  const body = /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-content", ref: focus }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-toolbar" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "data-primary": true, onClick: () => {
+  const matches = cards.filter((item) => (!queryText || item.title.toLocaleLowerCase().includes(queryText)) && (!needsMe || item.waitForUser || item.decision || item.column === "review"));
+  const archived = matches.filter((item) => item.archivedAt);
+  const live = matches.filter((item) => !item.archivedAt);
+  const noMatches = Boolean(queryText || needsMe) && !live.length && !(includeArchived && archived.length);
+  const renderCard = (item) => {
+    const index = backlog.indexOf(item);
+    const { effective } = executionFor(item, defaultExecution);
+    const executor = effective.mode === "manual" && item.column === "done" ? "" : executionLabel(effective, targets, item.column === "todo");
+    return /* @__PURE__ */ import_react2.default.createElement(
+      Card,
+      {
+        key: item.id,
+        item,
+        busy: saving,
+        selected: item.id === active,
+        execution: executor,
+        select: () => openCard(item.id, true),
+        draggable: index >= 0,
+        startBlocked: !executionReady(effective, targets, sessionAvailable),
+        start: () => void mutate("start", { id: item.id, revision: item.revision, expectedExecution: effective }),
+        shift: index >= 0 && backlog.length > 1 ? { earlier: index > 0, later: index + 1 < backlog.length, move: (delta) => reorder(item.id, index + delta) } : null,
+        drag: (event, id2) => {
+          dragged.current = id2;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", id2);
+        },
+        endDrag: () => {
+          dragged.current = "";
+        },
+        drop: (event) => {
+          event.preventDefault();
+          if (dragged.current) reorder(dragged.current, index);
+          dragged.current = "";
+        }
+      }
+    );
+  };
+  const body = /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-content", ref: root, "data-detail": Boolean(selected) || void 0 }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "mek-board-head" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-project-identity" }, projectPicker, /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-board-project-summary" }, label(
+    `${openCount} open · ${doneCount} completed`,
+    `${openCount} 项未完成 · ${doneCount} 项已完成`
+  ))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-tools" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "data-primary": true, onClick: () => {
     select("");
-    setSettings(false);
-    setCreate(true);
-  } }, label("New card", "新建卡片")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-expanded": settings, onClick: () => {
+    setForm("create");
+  } }, /* @__PURE__ */ import_react2.default.createElement("span", { "aria-hidden": "true" }, "＋ "), label("New card", "新建卡片")), /* @__PURE__ */ import_react2.default.createElement(ToolButton, { icon: "settings", name: label("Board settings", "看板设置"), pressed: form === "settings", onClick: () => {
     select("");
-    setCreate(false);
-    setSettings((value) => !value);
-  } }, label("Board settings", "看板设置")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => expand(!expanded) }, expanded ? label("Close expanded board", "收起看板") : label("Expand board", "展开看板")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: refresh }, label("Refresh", "刷新"))), error && /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert", className: "mek-project-board-error" }, error), settings ? /* @__PURE__ */ import_react2.default.createElement(BoardSettings, { board: data, targets, saving, execute, close: () => setSettings(false) }) : create ? /* @__PURE__ */ import_react2.default.createElement(CardForm, { mode: "create", cards, targets, defaultExecution, sessionAvailable, sessionId, saving, execute, close: () => setCreate(false) }) : selected ? /* @__PURE__ */ import_react2.default.createElement(
+    setForm(form === "settings" ? "" : "settings");
+  } }), /* @__PURE__ */ import_react2.default.createElement(ToolButton, { icon: expanded ? "collapse" : "expand", name: expanded ? label("Close expanded board", "收起看板") : label("Expand board", "展开看板"), onClick: () => expand(!expanded) }), /* @__PURE__ */ import_react2.default.createElement(ToolButton, { icon: "refresh", name: label("Refresh", "刷新"), onClick: refresh }))), error && /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert", className: "mek-project-board-error" }, error), form === "settings" ? /* @__PURE__ */ import_react2.default.createElement(BoardSettings, { board: data, targets, saving, execute: mutate, close: () => setForm("") }) : form === "create" ? /* @__PURE__ */ import_react2.default.createElement(CardForm, { mode: "create", cards, targets, defaultExecution, sessionAvailable, sessionId, saving, execute: mutate, close: () => setForm("") }) : /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-filters" }, /* @__PURE__ */ import_react2.default.createElement(
+    "input",
+    {
+      type: "search",
+      "aria-label": label("Find a card", "查找卡片"),
+      placeholder: label("Find a card", "查找卡片"),
+      value: query,
+      onChange: (event) => {
+        setQuery(event.target.value);
+        setDoneLimit(donePageSize);
+      }
+    }
+  ), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-pressed": needsMe, onClick: () => {
+    toggleNeedsMe(!needsMe);
+    setDoneLimit(donePageSize);
+  } }, label("Needs me", "需要我")), cards.some((item) => item.archivedAt) && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-pressed": includeArchived, onClick: () => toggleArchived(!includeArchived) }, label("Archived", "已归档"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-workspace", "data-selected": Boolean(selected) }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-list" }, noMatches ? /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-empty", role: "status" }, label("No matching cards", "没有符合条件的卡片"), " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => {
+    setQuery("");
+    toggleNeedsMe(false);
+    setDoneLimit(donePageSize);
+  } }, label("Clear filters", "清除筛选"))) : /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-columns" }, columns.map(([id2, en, zh]) => {
+    const items = live.filter((item) => item.column === id2);
+    if (id2 === "done") items.sort((a, b) => recentTime(b) - recentTime(a));
+    return /* @__PURE__ */ import_react2.default.createElement("section", { "aria-label": label(en, zh), "data-board-column": id2, key: id2 }, /* @__PURE__ */ import_react2.default.createElement("h2", null, /* @__PURE__ */ import_react2.default.createElement("span", { className: "mek-board-lane-title" }, label(en, zh)), " ", /* @__PURE__ */ import_react2.default.createElement("span", { className: "mek-board-count" }, items.length)), (id2 === "done" ? items.slice(0, doneLimit) : items).map(renderCard), !items.length && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-board-empty" }, label("No cards", "暂无卡片")), id2 === "done" && items.length > doneLimit && /* @__PURE__ */ import_react2.default.createElement("button", { className: "mek-board-more", type: "button", onClick: () => setDoneLimit((limit) => limit + donePageSize) }, label(`Show more · ${items.length - doneLimit} remaining`, `查看更多 · 剩余 ${items.length - doneLimit} 张`)));
+  })), includeArchived && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-project-board-archived" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, label("Archived cards", "已归档卡片"), " · ", archived.length), archived.map(renderCard)), renderTimeline?.(data)), selected && /* @__PURE__ */ import_react2.default.createElement("aside", { className: "mek-board-inspector", ref: inspector, tabIndex: -1, "aria-label": label("Card details", "卡片详情") }, /* @__PURE__ */ import_react2.default.createElement(
     CardDetails,
     {
       key: selected.id,
@@ -617,65 +903,36 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
       defaultExecution,
       sessionAvailable,
       saving,
-      execute,
+      execute: mutate,
       openSession,
       openBotTask,
-      select,
-      back: () => {
-        select("");
-        requestAnimationFrame(() => focus.current?.querySelector(`[data-board-card="${CSS.escape(selected.id)}"] button`)?.focus());
-      }
+      select: openCard,
+      back
     }
-  ) : /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-toolbar" }, /* @__PURE__ */ import_react2.default.createElement("input", { type: "search", "aria-label": label("Find a card", "查找卡片"), placeholder: label("Find a card", "查找卡片"), value: query, onChange: (event) => setQuery(event.target.value) }), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-pressed": needsMe, onClick: () => toggleNeedsMe(!needsMe) }, label("Needs me", "需要我")), cards.some((item) => item.archivedAt) && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-pressed": includeArchived, onClick: () => toggleArchived(!includeArchived) }, label("Archived", "已归档"))), emptyBoard && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-project-board-muted" }, label("Add a card to plan work for this project.", "新建卡片，安排这个项目的工作。")), /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-project-board-columns" }, columns.map(([id2, en, zh]) => {
-    const items = visible(id2);
-    return /* @__PURE__ */ import_react2.default.createElement("section", { "aria-label": label(en, zh), "data-board-column": id2, key: id2 }, /* @__PURE__ */ import_react2.default.createElement("h2", null, label(en, zh), " ", /* @__PURE__ */ import_react2.default.createElement("span", null, items.length)), items.map((item) => {
-      const index = backlog.indexOf(item);
-      const { effective } = executionFor(item, defaultExecution);
-      return /* @__PURE__ */ import_react2.default.createElement(
-        Card,
-        {
-          key: item.id,
-          item,
-          busy: saving,
-          select: () => select(item.id),
-          draggable: index >= 0,
-          startBlocked: !executionReady(effective, targets, sessionAvailable),
-          start: () => start(item, effective),
-          execution: id2 === "todo" && !item.external ? executionLabel(effective, targets, true) : void 0,
-          endDrag: clearDrag,
-          shift: index >= 0 && backlog.length > 1 ? { earlier: index > 0, later: index + 1 < backlog.length, move: (delta) => reorder(item.id, index + delta) } : null,
-          drag: (event, id3) => {
-            dragged.current = id3;
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", id3);
-          },
-          drop: (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (dragged.current) reorder(dragged.current, index);
-            clearDrag();
-          }
-        }
-      );
-    }));
-  })), renderTimeline?.(data), includeArchived && /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-project-board-archived" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, label("Archived cards", "已归档卡片")), archived.map((item) => /* @__PURE__ */ import_react2.default.createElement(Card, { key: item.id, item, select: () => select(item.id) })))));
+  )))));
   return expanded ? /* @__PURE__ */ import_react2.default.createElement(Expand, { close: () => expand(false) }, body) : body;
 }
 function BoardPanel({ sessionId, projectId, getEvents, openSession, openBotTask, renderTimeline }) {
   const projects = useProjects(sessionId, projectId);
   const board = useBoard(projects.chosen, getEvents);
-  return /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-project-board", "aria-label": label("Project board", "项目看板") }, /* @__PURE__ */ import_react2.default.createElement("style", null, styles), projects.failure && /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, projects.failure, " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: projects.retry }, label("Retry", "重试"))), projects.state ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("label", { className: "mek-project-board-project" }, label("Project", "项目"), /* @__PURE__ */ import_react2.default.createElement("select", { value: projects.chosen, onChange: (event) => projects.choose(event.target.value) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "" }, label("Select a project", "选择项目")), projects.state.projects.map((project) => /* @__PURE__ */ import_react2.default.createElement("option", { key: project.id, value: project.id }, project.title)))), !projects.chosen && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-project-board-muted" }, projects.state.projects.length ? label("Select a project to open its board.", "选择一个项目打开看板。") : label("Create a workspace in DSH to use its project board.", "请先在 DSH 中创建工作区，再使用项目看板。")), projects.chosen && !board.snapshot && (board.error ? /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, board.error, " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: board.refresh }, label("Retry", "重试"))) : /* @__PURE__ */ import_react2.default.createElement("p", { role: "status" }, label("Loading board…", "正在加载看板…"))), board.snapshot && /* @__PURE__ */ import_react2.default.createElement(
+  const [expanded, expand] = (0, import_react2.useState)(false);
+  const projectPicker = projects.state && /* @__PURE__ */ import_react2.default.createElement("label", { className: "mek-project-board-project" }, label("Project", "项目"), /* @__PURE__ */ import_react2.default.createElement("select", { value: projects.chosen, onChange: (event) => projects.choose(event.target.value) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "" }, label("Select a project", "选择项目")), projects.state.projects.map((project) => /* @__PURE__ */ import_react2.default.createElement("option", { key: project.id, value: project.id }, project.title))));
+  const content = /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, projects.failure && /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, projects.failure, " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: projects.retry }, label("Retry", "重试"))), projects.state ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, !board.snapshot && projectPicker, !projects.chosen && /* @__PURE__ */ import_react2.default.createElement("p", { className: "mek-project-board-muted" }, projects.state.projects.length ? label("Select a project to open its board.", "选择一个项目打开看板。") : label("Create a workspace in DSH to use its project board.", "请先在 DSH 中创建工作区，再使用项目看板。")), projects.chosen && !board.snapshot && (board.error ? /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, board.error, " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: board.refresh }, label("Retry", "重试"))) : /* @__PURE__ */ import_react2.default.createElement("p", { role: "status" }, label("Loading board…", "正在加载看板…"))), board.snapshot && /* @__PURE__ */ import_react2.default.createElement(
     ProjectCards,
     {
       key: projects.chosen,
       data: board.snapshot,
       sessionId: projects.state.projectId === projects.chosen ? sessionId : void 0,
       tools: board,
+      projectPicker,
+      expanded,
+      expand,
       openSession,
       openBotTask,
       renderTimeline
     }
   )) : !projects.failure && /* @__PURE__ */ import_react2.default.createElement("p", { role: "status" }, label("Loading projects…", "正在加载项目…")));
+  return /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-project-board", "aria-label": label("Project board", "项目看板") }, /* @__PURE__ */ import_react2.default.createElement("style", null, styles + detailStyles + formStyles), content);
 }
 
 // client/drawer.jsx
