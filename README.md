@@ -1,12 +1,13 @@
 # DSH 插件生态
 
-这里是 MakeEpoch 的 DSH 插件目录。本仓维护公共事件插件 MEK Events。其他插件在各自仓库维护源码、版本和安装说明，可从下表进入。
+这里是 MakeEpoch 的 DSH 插件目录。本仓维护 MEK Events 公共事件插件和 MEK 项目看板。其他插件在各自仓库维护源码、版本和安装说明，可从下表进入。
 
 | 插件 | 用途 |
 | --- | --- |
 | [dsh-mek-events](packages/dsh-mek-events/) | 为同一 DSH Web profile 中的插件提供共享实时事件。 |
+| [dsh-mek-board](packages/dsh-mek-board/) | 从会话右上角打开项目看板，在同一工作区管理 DSH 和 Bot 的任务。 |
 | [dsh-mek-codex](https://github.com/MakeEpoch/dsh-mek-codex) | 在 DSH 中浏览和继续 Codex 会话，支持流式输出、审批与断线核对。 |
-| [dsh-mek-bot](https://github.com/MakeEpoch/dsh-mek-bot) | 原生集成 DS-Bot，提供长期 Bot、团队委派、群聊和内嵌 Timeline。 |
+| [dsh-mek-bot](https://github.com/MakeEpoch/dsh-mek-bot) | 原生集成 DS-Bot，提供长期 Bot、团队委派、群聊、任务派工与验收。 |
 | [dsh-mek-mini-pet](https://github.com/MakeEpoch/dsh-mek-mini-pet) | DSH 会话状态宠物，提供小音、豆沙角色与交互设置。 |
 | [dsh-mek-comfyui](https://github.com/MakeEpoch/dsh-mek-comfyui) | 接入 ComfyUI，在 DSH 中生成图片并查看队列与图库。 |
 | [dsh-mek-conversation-journal](https://github.com/MakeEpoch/dsh-mek-conversation-journal) | 整理 DSH 与 Codex 对话，生成日报、知识库并可同步 Notion。 |

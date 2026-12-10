@@ -1,0 +1,468 @@
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { BoardError, openBoardStore } from './store.js'
+
+export const inject = ['connection', 'workspaceRegistry']
+const ROUTE = '/api/mek/board'
+const TOPIC = 'mek.board'
+const PROJECT_TOPIC = `${TOPIC}.p-`
+const ID = /^[A-Za-z0-9_-]{1,120}$/
+const COLUMNS = new Set(['todo', 'doing', 'review', 'done'])
+const MAX_CARDS = 1000
+const MAX_HISTORY = 50
+const UPDATE_DELAY_MS = 20
+const DEFINITIVE_BOT_ERRORS = new Map([['bot/board-stale', 'stale'], ['bot/board-rejected', 'refused']])
+const isObject = value => value && typeof value === 'object' && !Array.isArray(value)
+const fail = (code, message) => { throw new BoardError(code, message) }
+const invalid = message => fail('invalid', message)
+// DSH 0.2.3-alpha.4 authenticates exact Fetch routes as owner and then
+// calls route.fetch(request) without forwarding the Peer. MEK Events uses
+// that same owner-only route. Preserve an explicit Peer on other carriers.
+const exactRouteOwner = Object.freeze({ principal: Object.freeze({ kind: 'owner' }) })
+const isOwner = peer => peer?.principal?.kind === 'owner'
+
+function text(value, max, label, optional = false) {
+  if (optional && (value === undefined || value === '')) return ''
+  if (typeof value !== 'string' || value.length > max || !value.trim()) invalid(`Provide ${label} of 1–${max} characters.`)
+  return value.trim()
+}
+
+function texts(value, max, length, label) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > max) invalid(`Provide at most ${max} ${label}.`)
+  return [...new Set(value.map(item => text(item, length, label)))]
+}
+
+function findCard(board, id) {
+  const card = board.cards.find(item => item.id === id)
+  if (!card) fail('not-found', 'This card does not belong to the selected project.')
+  return card
+}
+
+function record(card, event, detail) {
+  card.revision++
+  const at = Date.now()
+  card.updatedAt = at
+  card.history = [...card.history, { event, at, ...(detail ? { detail } : {}) }].slice(-MAX_HISTORY)
+}
+
+function validateGraph(board, changed, dependencies) {
+  const pending = [...dependencies]
+  const visited = new Set()
+  while (pending.length) {
+    const id = pending.pop()
+    if (id === changed.id) invalid('A card cannot depend on itself.')
+    if (visited.has(id)) continue
+    visited.add(id)
+    const card = findCard(board, id)
+    if (card.archivedAt && card.column !== 'done') invalid('An archived unfinished card cannot be a prerequisite.')
+    pending.push(...card.dependencies)
+  }
+}
+
+function prerequisites(board, card) {
+  return card.dependencies.map(id => findCard(board, id)).filter(item => item.column !== 'done')
+    .map(({ id, title }) => ({ id, title }))
+}
+
+function publicCard(board, card) {
+  const { requestId: _requestId, operation, ...visible } = card
+  return { ...visible, ...(operation ? { pendingAction: operation.action } : {}), blockedBy: prerequisites(board, card) }
+}
+
+function validateReport(body) {
+  return { summary: text(body.summary, 8000, 'an outcome summary'), evidence: text(body.evidence, 8000, 'verification evidence'),
+    artifacts: texts(body.artifacts, 30, 1000, 'artifact references') }
+}
+
+export function createBoardApi({ registry, getProvider, storage, warn = () => {} }) {
+  const listeners = new Map()
+  const serial = new Map()
+  const generation = randomUUID()
+  let closed = false, sequence = 0
+
+  function project(id) {
+    if (typeof id !== 'string' || !ID.test(id)) invalid('Choose a DSH workspace.')
+    const workspace = registry.get(id)
+    if (!workspace) fail('not-found', 'The selected DSH workspace is unavailable.')
+    return { projectId: id, sessionIds: [...new Set(workspace.sessionIds ?? [])] }
+  }
+
+  function provider() {
+    const value = getProvider?.()
+    return value?.version === 1 ? value : undefined
+  }
+
+  async function targetsFor(source, bot = provider()) {
+    if (!bot) return []
+    const values = await bot.listTargets(source)
+    return values.map(({ id, title, workers }) => ({
+      id, title, ...(Array.isArray(workers) ? { workers: workers.map(item => ({ id: item.id, title: item.title })) } : {}),
+    }))
+  }
+
+  function projectList(sessionId) {
+    if (sessionId !== undefined && typeof sessionId !== 'string') invalid('Invalid source session.')
+    const projects = registry.list()
+    const owners = sessionId ? projects.filter(item => item.sessionIds?.includes(sessionId)) : []
+    return { projects: projects.map(({ id, title }) => ({ id, title })), ...(owners.length === 1 ? { projectId: owners[0].id } : {}) }
+  }
+
+  async function snapshot(source) {
+    const snapshotOrder = ++sequence
+    const board = storage().read(source.projectId)
+    const bot = provider()
+    const botTargets = await targetsFor(source, bot).catch(error => { warn(error); return [] })
+    const cards = await Promise.all(board.cards.map(async item => {
+      const card = publicCard(board, item)
+      if (card.sessionId && !source.sessionIds.includes(card.sessionId)) {
+        delete card.sessionId
+        card.sourceUnavailable = true
+      }
+      if (!bot || !card.bot?.id || card.archivedAt || item.operation) return card
+      const state = await bot.read({ ...source, id: card.bot.id, card }).catch(error => { warn(error); return undefined })
+      if (!state || !COLUMNS.has(state.column)) return card
+      return { ...card, column: state.column, report: state.report ?? card.report,
+        waitForUser: state.waitForUser, decision: state.decision, botVersion: state.version,
+        ...(source.sessionIds.includes(state.groupTimeline?.sessionId) ? { groupTimeline: state.groupTimeline } : {}),
+        ...(source.sessionIds.includes(state.sessionId) ? { executionSessionId: state.sessionId } : {}) }
+    }))
+    if (bot?.listCards) {
+      const known = new Set(board.cards.map(card => card.bot?.id).filter(Boolean))
+      const imported = await bot.listCards(source).catch(error => { warn(error); return [] })
+      for (const item of imported) {
+        if (!item || !item.id || !COLUMNS.has(item.column) || known.has(item.id)) continue
+        const card = { ...item, id: `bot:${item.id}`, external: true }
+        if (!source.sessionIds.includes(card.sessionId)) delete card.sessionId
+        if (!source.sessionIds.includes(card.groupTimeline?.sessionId)) delete card.groupTimeline
+        cards.push(card)
+      }
+    }
+    return { ...board, cards, sessionIds: source.sessionIds, botAvailable: Boolean(bot), botTargets, generation, snapshotOrder }
+  }
+
+  function broadcast(id) {
+    listeners.get(id)?.publish()
+  }
+
+  function run(id, operation) {
+    const previous = serial.get(id) ?? Promise.resolve()
+    const result = previous.then(() => {
+      if (closed) fail('unavailable', 'The board plugin is stopping.')
+      return operation()
+    })
+    const settled = result.catch(() => {})
+    serial.set(id, settled)
+    void settled.then(() => { if (serial.get(id) === settled) serial.delete(id) })
+    return result
+  }
+
+  function persist(board) {
+    storage().save(board)
+    broadcast(board.projectId)
+  }
+
+  async function fields(board, card, body, source) {
+    const next = { ...card }
+    if (body.title !== undefined || !card.title) next.title = text(body.title, 240, 'a title')
+    if (body.instruction !== undefined) next.instruction = text(body.instruction, 8000, 'instructions', true)
+    if (body.criteria !== undefined) next.criteria = texts(body.criteria, 20, 500, 'completion checks')
+    if (body.attachments !== undefined) next.attachments = texts(body.attachments, 20, 1000, 'input references')
+    if (body.dependencies !== undefined) {
+      next.dependencies = texts(body.dependencies, 100, 120, 'predecessor IDs')
+      validateGraph(board, card, next.dependencies)
+    }
+    if (body.sessionId !== undefined) {
+      if (body.sessionId === null) delete next.sessionId
+      else if (!source.sessionIds.includes(body.sessionId)) fail('forbidden', 'The source session is outside this DSH workspace.')
+      else next.sessionId = body.sessionId
+    }
+    if (body.bot !== undefined) {
+      if (body.bot === null) delete next.bot
+      else {
+        const candidates = await targetsFor(source)
+        const target = candidates.find(item => item.id === body.bot?.target)
+        const worker = body.bot?.worker
+        if (!target || (worker && !target.workers?.some(item => item.id === worker))) fail('forbidden', 'Choose a Bot target in this DSH workspace.')
+        next.bot = { target: target.id, ...(worker ? { worker } : {}) }
+      }
+    }
+    return next
+  }
+
+  async function botOperation(board, card, source, action, args) {
+    const bot = provider()
+    if (!bot) fail('unavailable', 'The Bot integration is unavailable.')
+    if (card.operation && card.operation.action !== action) fail('pending', 'Finish the pending Bot operation before changing this card.')
+    if (!card.operation) {
+      card.operation = { id: randomUUID(), action, args }
+      record(card, 'requested', action)
+      persist(board)
+    }
+    const { id: operationId, args: savedArgs } = card.operation
+    const call = { ...project(source.projectId), card: publicCard(board, card), id: card.bot.id, operationId }
+    try {
+      if (action === 'start') {
+        const receipt = await bot.dispatch(call)
+        if (typeof receipt?.id !== 'string' || !receipt.id) throw new Error('Bot dispatch did not return an ID')
+        card.bot.id = receipt.id
+      } else {
+        await bot.review({ ...call, ...savedArgs, action })
+      }
+    } catch (error) {
+      const code = DEFINITIVE_BOT_ERRORS.get(error?.code)
+      if (code) {
+        delete card.operation
+        record(card, 'refused', action)
+        persist(board)
+        fail(code, error.message)
+      }
+      warn(error)
+      fail('pending', 'The Bot operation is pending. Retry this action to recover the same request.')
+    }
+    delete card.operation
+  }
+
+  async function update(endpoint, body, source) {
+    const board = storage().read(source.projectId)
+    if (endpoint === 'create') {
+      const requestId = text(body.requestId, 120, 'a request ID')
+      if (board.cards.some(card => card.requestId === requestId)) return snapshot(source)
+      if (board.cards.length >= MAX_CARDS) fail('limit', 'This project board reached its card limit.')
+      const now = Date.now()
+      const card = await fields(board, {
+        id: randomUUID(), requestId, column: 'todo', revision: 0, title: '', instruction: '',
+        criteria: [], dependencies: [], attachments: [], history: [], createdAt: now, updatedAt: now,
+      }, body, source)
+      record(card, 'created')
+      board.cards.push(card)
+    } else if (endpoint === 'reorder') {
+      if (body.revision !== board.revision) fail('stale', 'This board changed. Reload it and retry.')
+      const eligible = board.cards.filter(card => card.column === 'todo' && !card.archivedAt && !card.operation)
+      const items = new Map(eligible.map(card => [card.id, card]))
+      if (!Array.isArray(body.ids) || body.ids.length !== items.size || new Set(body.ids).size !== items.size || body.ids.some(id => !items.has(id))) invalid('Reorder the currently available backlog.')
+      const order = body.ids.map(id => items.get(id))
+      let index = 0
+      board.cards = board.cards.map(card => items.has(card.id) ? order[index++] : card)
+    } else {
+      const card = findCard(board, body.id)
+      if (card.revision !== body.revision) fail('stale', 'This card changed. Reload it and retry.')
+      if (card.archivedAt) fail('refused', 'This card is archived.')
+      if (card.operation && card.operation.action !== endpoint) fail('pending', 'Finish the pending Bot operation first.')
+      if (endpoint === 'edit') {
+        if (card.column !== 'todo' || card.bot?.id) fail('refused', 'Only pending cards can be edited.')
+        Object.assign(card, await fields(board, card, body, source))
+        record(card, 'edited')
+      } else if (endpoint === 'start') {
+        if (card.column !== 'todo') fail('refused', 'Only a card in To do can start.')
+        if (prerequisites(board, card).length) fail('blocked', 'Accept the prerequisite cards before starting.')
+        if (card.bot) await botOperation(board, card, source, 'start')
+        card.column = 'doing'
+        record(card, 'started')
+      } else if (endpoint === 'submit') {
+        if (card.bot || card.column !== 'doing') fail('refused', 'Submit the result of manual work in progress.')
+        card.report = validateReport(body)
+        card.column = 'review'
+        record(card, 'submitted', card.report)
+      } else if (endpoint === 'return' || endpoint === 'accept' || endpoint === 'answer') {
+        if (card.bot && !card.bot.id) fail('refused', 'Dispatch this card before reviewing its result.')
+        const pending = card.operation?.args
+        const reviewed = card.bot && !pending ? (await snapshot(source)).cards.find(item => item.id === card.id) : card
+        if (!pending && endpoint !== 'answer' && reviewed.column !== 'review') fail('refused', 'Review a returned result first.')
+        if (!pending && endpoint === 'answer' && (!card.bot || !reviewed.decision)) fail('refused', 'There is no current request for your answer.')
+        if (!pending && reviewed.botVersion !== undefined && body.botVersion !== reviewed.botVersion) fail('stale', 'The Bot result changed. Reload the card before reviewing it.')
+        const version = pending?.version ?? reviewed.botVersion
+        if (endpoint === 'return') {
+          const feedback = pending?.feedback ?? text(body.feedback, 8000, 'your revision request')
+          if (card.bot) await botOperation(board, card, source, 'return', { feedback, version })
+          delete card.report
+          card.column = 'doing'
+          record(card, 'returned', feedback)
+        } else if (endpoint === 'accept') {
+          const report = validateReport(pending ?? { ...reviewed.report, ...body })
+          if (card.bot) await botOperation(board, card, source, 'accept', { ...report, version })
+          card.report = report
+          card.column = 'done'
+          record(card, 'accepted', report)
+        } else {
+          const decisionId = pending?.decisionId ?? reviewed.decision.id
+          const answer = pending?.answer ?? text(body.answer, 8000, 'your answer')
+          if (!pending && body.decisionId !== decisionId) fail('stale', 'This question changed. Reload it and retry.')
+          await botOperation(board, card, source, 'answer', { decisionId, answer, version })
+          record(card, 'answered', answer)
+        }
+      } else if (endpoint === 'archive') {
+        if (card.column !== 'done' && card.column !== 'todo') fail('refused', 'Archive a pending or accepted card.')
+        if (card.column !== 'done' && board.cards.some(item => !item.archivedAt && item.dependencies.includes(card.id))) fail('blocked', 'Remove this prerequisite from its dependent cards before archiving.')
+        card.archivedAt = Date.now()
+        record(card, 'archived')
+      } else fail('not-found', 'Unknown board operation.')
+    }
+    // Project registration may disappear while an asynchronous provider request runs.
+    // Keep any already recorded intent recoverable instead of writing under a new project.
+    project(board.projectId)
+    persist(board)
+    return snapshot(source)
+  }
+
+  async function call(endpoint, body, peer) {
+    if (!isOwner(peer)) fail('forbidden', 'Only the DSH owner may access this board.')
+    if (closed) fail('unavailable', 'The board plugin is stopping.')
+    if (body !== undefined && !isObject(body)) invalid('Invalid board request.')
+    body ??= {}
+    if (endpoint === 'projects') return projectList(body.sessionId)
+    const source = project(body.projectId)
+    if (endpoint === 'read') return snapshot(source)
+    return run(source.projectId, () => update(endpoint, body, project(source.projectId)))
+  }
+
+  async function fetch(request, peer = exactRouteOwner) {
+    let response
+    try {
+      const body = await request.json().catch(() => undefined)
+      if (!isObject(body) || typeof body.endpoint !== 'string') invalid('Invalid board request.')
+      const value = await call(body.endpoint, body.payload, peer)
+      response = { ok: true, value }
+    } catch (error) {
+      if (!(error instanceof BoardError)) warn(error)
+      response = { ok: false, error: { code: error instanceof BoardError ? error.code : 'internal',
+        message: error instanceof BoardError ? error.message : 'The board could not complete this request.' } }
+    }
+    return Response.json(response)
+  }
+
+  function releaseGroup(group) {
+    clearTimeout(group.timer)
+    group.unsubscribe?.()
+    group.sinks.clear()
+  }
+
+  function attachProvider(group) {
+    group.unsubscribe?.()
+    group.unsubscribe = undefined
+    try { group.unsubscribe = provider()?.subscribe?.(project(group.id), group.publish) }
+    catch (error) { if (!(error instanceof BoardError)) warn(error) }
+  }
+
+  function providerChanged() {
+    for (const group of listeners.values()) {
+      attachProvider(group)
+      group.publish()
+    }
+  }
+
+  function createFeed(id) {
+    const group = { id, sinks: new Set(), dirty: false, publishing: false, timer: undefined, unavailable: false }
+    group.publish = () => {
+      if (closed || !group.sinks.size) return
+      group.dirty = true
+      if (group.publishing || group.timer !== undefined) return
+      group.timer = setTimeout(() => { void flush() }, UPDATE_DELAY_MS)
+    }
+    async function flush() {
+      group.timer = undefined
+      if (closed || !group.sinks.size) return
+      group.dirty = false
+      group.publishing = true
+      const bot = provider()
+      try {
+        const board = await snapshot(project(id))
+        if (closed || !group.sinks.size || bot !== provider()) return
+        const { generation, snapshotOrder, ...data } = board
+        const fields = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, JSON.stringify(value)]))
+        const previous = group.fields
+        group.fields = fields
+        group.latest = board
+        group.unavailable = false
+        const changed = Object.keys(fields).filter(key => fields[key] !== previous?.[key])
+        if (!changed.length) return
+        const patch = { projectId: id, revision: board.revision, generation, snapshotOrder }
+        for (const key of changed) patch[key] = board[key]
+        for (const { out, signal } of group.sinks) {
+          if (signal.aborted) continue
+          if (!previous) out.snapshot('board', board)
+          else out.patch('board', 'board-patch', patch)
+        }
+      } catch (error) {
+        delete group.latest
+        delete group.fields
+        if (!group.unavailable && !closed) {
+          group.unavailable = true
+          for (const { out, signal } of group.sinks) if (!signal.aborted) out.emit('unavailable', {})
+        }
+        if (!(error instanceof BoardError)) warn(error)
+      } finally {
+        group.publishing = false
+        if (group.dirty) group.publish()
+      }
+    }
+    return group
+  }
+
+  function open(out, { topic, peer, signal }) {
+    if (!isOwner(peer) || signal.aborted || closed || !topic.startsWith(PROJECT_TOPIC)) return
+    const id = topic.slice(PROJECT_TOPIC.length)
+    project(id)
+    let shared = listeners.get(id)
+    const sink = { out, signal }
+    if (!shared) {
+      shared = createFeed(id)
+      listeners.set(id, shared)
+      shared.sinks.add(sink)
+      attachProvider(shared)
+    } else {
+      shared.sinks.add(sink)
+    }
+    if (shared.latest) out.snapshot('board', shared.latest)
+    else if (!shared.publishing) shared.publish()
+    return () => {
+      shared.sinks.delete(sink)
+      if (!shared.sinks.size && listeners.get(id) === shared) {
+        listeners.delete(id)
+        releaseGroup(shared)
+      }
+    }
+  }
+
+  async function close() {
+    closed = true
+    for (const group of listeners.values()) releaseGroup(group)
+    listeners.clear()
+    await Promise.allSettled(serial.values())
+  }
+  return { call, fetch, open, providerChanged, close }
+}
+
+export function apply(ctx, config = {}) {
+  let store, activeProvider
+  const root = config.stateDir ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'mek-board')
+  const api = createBoardApi({
+    registry: ctx.workspaceRegistry,
+    getProvider: () => activeProvider,
+    storage: () => store ??= openBoardStore(root),
+    warn: error => ctx.logger?.warn('mek-board: %s', error?.message),
+  })
+  ctx.effect(() => ctx.connection.fetch.register({ path: ROUTE, methods: ['POST'], requestBody: 'buffered', fetch: api.fetch }), 'MEK project board')
+  ctx.inject(['mekEvents'], scope => {
+    const events = scope.get('mekEvents')
+    if (events.version === 1) scope.effect(() => events.registerFamily(TOPIC, (out, request) => {
+      const { peer = exactRouteOwner } = request
+      return api.open(out, { ...request, peer })
+    }), 'MEK board updates')
+  })
+  ctx.inject(['mekBoardBot'], scope => {
+    const bot = scope.get('mekBoardBot')
+    scope.effect(() => {
+      activeProvider = bot
+      api.providerChanged()
+      return () => {
+        if (activeProvider === bot) {
+          activeProvider = undefined
+          api.providerChanged()
+        }
+      }
+    }, 'MEK board Bot integration')
+  })
+  ctx.effect(() => async () => { await api.close(); store?.close() }, 'MEK board persistence')
+}
