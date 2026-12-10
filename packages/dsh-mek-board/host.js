@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BoardError, openBoardStore } from './store.js'
+import { createSessionRunner } from './session-runner.js'
 
 export const inject = ['connection', 'workspaceRegistry']
 const ROUTE = '/api/mek/board'
@@ -12,7 +13,11 @@ const COLUMNS = new Set(['todo', 'doing', 'review', 'done'])
 const MAX_CARDS = 1000
 const MAX_HISTORY = 50
 const UPDATE_DELAY_MS = 20
-const DEFINITIVE_BOT_ERRORS = new Map([['bot/board-stale', 'stale'], ['bot/board-rejected', 'refused']])
+const DEFINITIVE_EXECUTION_ERRORS = new Map([
+  ['bot/board-stale', 'stale'], ['bot/board-rejected', 'refused'], ['session/board-rejected', 'refused'],
+])
+const MANUAL = Object.freeze({ mode: 'manual' })
+const INHERIT = Object.freeze({ mode: 'inherit' })
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value)
 const fail = (code, message) => { throw new BoardError(code, message) }
 const invalid = message => fail('invalid', message)
@@ -66,9 +71,37 @@ function prerequisites(board, card) {
     .map(({ id, title }) => ({ id, title }))
 }
 
+const boardDefault = board => board.defaultExecution ?? MANUAL
+const botExecution = bot => ({ mode: 'bot', target: bot.target, ...(bot.worker ? { worker: bot.worker } : {}) })
+const cardExecution = card => card.execution ?? (card.bot ? botExecution(card.bot) : MANUAL)
+function effectiveExecution(board, card) {
+  if (card.startedExecution) return card.startedExecution
+  const configured = cardExecution(card)
+  return configured.mode === 'inherit' ? boardDefault(board) : configured
+}
+
+function parseExecution(value, inherit = false) {
+  if (!isObject(value) || !['manual', 'session', 'bot', ...(inherit ? ['inherit'] : [])].includes(value.mode)) {
+    invalid('Choose a valid execution mode.')
+  }
+  if (value.mode !== 'bot') {
+    if (value.target !== undefined || value.worker !== undefined) invalid('Bot targets require Bot execution.')
+    return { mode: value.mode }
+  }
+  if (typeof value.target !== 'string' || !value.target || (value.worker !== undefined && (typeof value.worker !== 'string' || !value.worker))) {
+    invalid('Select a valid Bot target and optional worker.')
+  }
+  return botExecution(value)
+}
+
+function sameExecution(left, right) {
+  return left.mode === right.mode && left.target === right.target && left.worker === right.worker
+}
+
 function publicCard(board, card) {
-  const { requestId: _requestId, operation, ...visible } = card
-  return { ...visible, ...(operation ? { pendingAction: operation.action } : {}), blockedBy: prerequisites(board, card) }
+  const { requestId: _requestId, startedExecution: _startedExecution, operation, ...visible } = card
+  return { ...visible, execution: cardExecution(card), effectiveExecution: effectiveExecution(board, card),
+    ...(operation ? { pendingAction: operation.action } : {}), blockedBy: prerequisites(board, card) }
 }
 
 function validateReport(body) {
@@ -76,7 +109,7 @@ function validateReport(body) {
     artifacts: texts(body.artifacts, 30, 1000, 'artifact references') }
 }
 
-export function createBoardApi({ registry, getProvider, storage, warn = () => {} }) {
+export function createBoardApi({ registry, getProvider, sessionRunner, getSessionRunner = () => sessionRunner, storage, warn = () => {} }) {
   const listeners = new Map()
   const serial = new Map()
   const generation = randomUUID()
@@ -102,6 +135,18 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
     }))
   }
 
+  async function validateTarget(execution, source) {
+    if (execution.mode !== 'bot') return execution
+    const bot = provider()
+    if (!bot) fail('unavailable', 'The Bot integration is unavailable.')
+    const candidates = await targetsFor(source, bot)
+    const target = candidates.find(item => item.id === execution.target)
+    if (!target || (execution.worker && !target.workers?.some(item => item.id === execution.worker))) {
+      fail('forbidden', 'Choose a Bot target in this DSH workspace.')
+    }
+    return execution
+  }
+
   function projectList(sessionId) {
     if (sessionId !== undefined && typeof sessionId !== 'string') invalid('Invalid source session.')
     const projects = registry.list()
@@ -119,6 +164,10 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
       if (card.sessionId && !source.sessionIds.includes(card.sessionId)) {
         delete card.sessionId
         card.sourceUnavailable = true
+      }
+      if (card.executionSessionId && !source.sessionIds.includes(card.executionSessionId)) {
+        delete card.executionSessionId
+        card.executionUnavailable = true
       }
       if (!bot || !card.bot?.id || card.archivedAt || item.operation) return card
       const state = await bot.read({ ...source, id: card.bot.id, card }).catch(error => { warn(error); return undefined })
@@ -139,7 +188,8 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
         cards.push(card)
       }
     }
-    return { ...board, cards, sessionIds: source.sessionIds, botAvailable: Boolean(bot), botTargets, generation, snapshotOrder }
+    return { ...board, defaultExecution: boardDefault(board), cards, sessionIds: source.sessionIds,
+      botAvailable: Boolean(bot), sessionAvailable: Boolean(getSessionRunner()), botTargets, generation, snapshotOrder }
   }
 
   function broadcast(id) {
@@ -178,50 +228,79 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
       else if (!source.sessionIds.includes(body.sessionId)) fail('forbidden', 'The source session is outside this DSH workspace.')
       else next.sessionId = body.sessionId
     }
-    if (body.bot !== undefined) {
-      if (body.bot === null) delete next.bot
-      else {
-        const candidates = await targetsFor(source)
-        const target = candidates.find(item => item.id === body.bot?.target)
-        const worker = body.bot?.worker
-        if (!target || (worker && !target.workers?.some(item => item.id === worker))) fail('forbidden', 'Choose a Bot target in this DSH workspace.')
-        next.bot = { target: target.id, ...(worker ? { worker } : {}) }
+    if (body.execution !== undefined && body.bot !== undefined) invalid('Choose one execution specification.')
+    if (body.execution !== undefined || body.bot !== undefined) {
+      const requested = body.execution ?? (body.bot === null ? MANUAL : { ...body.bot, mode: 'bot' })
+      next.execution = await validateTarget(parseExecution(requested, true), source)
+      if (next.execution.mode === 'bot') {
+        const { target, worker } = next.execution
+        next.bot = { target, ...(worker ? { worker } : {}) }
+      } else {
+        delete next.bot
       }
     }
     return next
   }
 
-  async function botOperation(board, card, source, action, args) {
-    const bot = provider()
-    if (!bot) fail('unavailable', 'The Bot integration is unavailable.')
-    if (card.operation && card.operation.action !== action) fail('pending', 'Finish the pending Bot operation before changing this card.')
+  async function externalOperation(board, card, source, action, args, invoke) {
+    if (card.operation && card.operation.action !== action) fail('pending', 'Finish the pending operation before changing this card.')
     if (!card.operation) {
       card.operation = { id: randomUUID(), action, args }
       record(card, 'requested', action)
       persist(board)
     }
     const { id: operationId, args: savedArgs } = card.operation
-    const call = { ...project(source.projectId), card: publicCard(board, card), id: card.bot.id, operationId }
+    const call = { ...project(source.projectId), card: publicCard(board, card), operationId }
     try {
-      if (action === 'start') {
-        const receipt = await bot.dispatch(call)
-        if (typeof receipt?.id !== 'string' || !receipt.id) throw new Error('Bot dispatch did not return an ID')
-        card.bot.id = receipt.id
-      } else {
-        await bot.review({ ...call, ...savedArgs, action })
-      }
+      await invoke(call, savedArgs)
     } catch (error) {
-      const code = DEFINITIVE_BOT_ERRORS.get(error?.code)
-      if (code) {
+      const code = DEFINITIVE_EXECUTION_ERRORS.get(error?.code)
+      if (code && !(action === 'start' && card.executionSessionId)) {
         delete card.operation
+        if (action === 'start' && !card.executionSessionId && !card.bot?.id) delete card.startedExecution
         record(card, 'refused', action)
         persist(board)
         fail(code, error.message)
       }
       warn(error)
-      fail('pending', 'The Bot operation is pending. Retry this action to recover the same request.')
+      fail('pending', 'Execution is pending. Retry this action to recover the same request.')
     }
     delete card.operation
+  }
+
+  async function botOperation(board, card, source, action, args) {
+    const bot = provider()
+    if (!bot) fail('unavailable', 'The Bot integration is unavailable.')
+    const { target, worker } = effectiveExecution(board, card)
+    const binding = { target, ...(worker ? { worker } : {}), ...(card.bot?.id ? { id: card.bot.id } : {}) }
+    await externalOperation(board, card, source, action, args, async (call, savedArgs) => {
+      call.card.bot = binding
+      if (action === 'start') {
+        const receipt = await bot.dispatch(call)
+        if (typeof receipt?.id !== 'string' || !receipt.id) throw new Error('Bot dispatch did not return an ID')
+        card.bot = { ...binding, id: receipt.id }
+      } else {
+        await bot.review({ ...call, id: binding.id, ...savedArgs, action })
+      }
+    })
+  }
+
+  async function sessionOperation(board, card, source, action, args) {
+    const runner = getSessionRunner()
+    if (!runner) fail('unavailable', 'DSH Session execution is unavailable.')
+    await externalOperation(board, card, source, action, args, async (call, savedArgs) => {
+      const rememberSession = id => {
+        if (typeof id !== 'string' || !id) throw new Error('DSH did not identify an execution Session')
+        if (card.executionSessionId === id) return
+        if (card.executionSessionId) throw new Error('The execution Session changed during recovery')
+        card.executionSessionId = id
+        persist(board)
+      }
+      const receipt = action === 'start'
+        ? await runner.start({ ...call, rememberSession })
+        : await runner.return({ ...call, ...savedArgs })
+      rememberSession(receipt?.sessionId)
+    })
   }
 
   async function update(endpoint, body, source) {
@@ -233,10 +312,13 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
       const now = Date.now()
       const card = await fields(board, {
         id: randomUUID(), requestId, column: 'todo', revision: 0, title: '', instruction: '',
-        criteria: [], dependencies: [], attachments: [], history: [], createdAt: now, updatedAt: now,
+        criteria: [], dependencies: [], attachments: [], history: [], execution: INHERIT, createdAt: now, updatedAt: now,
       }, body, source)
       record(card, 'created')
       board.cards.push(card)
+    } else if (endpoint === 'settings') {
+      if (body.revision !== board.revision) fail('stale', 'This board changed. Reload it and retry.')
+      board.defaultExecution = await validateTarget(parseExecution(body.defaultExecution), source)
     } else if (endpoint === 'reorder') {
       if (body.revision !== board.revision) fail('stale', 'This board changed. Reload it and retry.')
       const eligible = board.cards.filter(card => card.column === 'todo' && !card.archivedAt && !card.operation)
@@ -249,19 +331,27 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
       const card = findCard(board, body.id)
       if (card.revision !== body.revision) fail('stale', 'This card changed. Reload it and retry.')
       if (card.archivedAt) fail('refused', 'This card is archived.')
-      if (card.operation && card.operation.action !== endpoint) fail('pending', 'Finish the pending Bot operation first.')
+      if (card.operation && card.operation.action !== endpoint) fail('pending', 'Finish the pending execution first.')
       if (endpoint === 'edit') {
-        if (card.column !== 'todo' || card.bot?.id) fail('refused', 'Only pending cards can be edited.')
-        Object.assign(card, await fields(board, card, body, source))
-        record(card, 'edited')
+        if (card.column !== 'todo' || card.bot?.id || card.executionSessionId) fail('refused', 'Only cards without execution can be edited.')
+        const updated = await fields(board, card, body, source)
+        record(updated, 'edited')
+        board.cards[board.cards.indexOf(card)] = updated
       } else if (endpoint === 'start') {
         if (card.column !== 'todo') fail('refused', 'Only a card in To do can start.')
         if (prerequisites(board, card).length) fail('blocked', 'Accept the prerequisite cards before starting.')
-        if (card.bot) await botOperation(board, card, source, 'start')
+        const execution = effectiveExecution(board, card)
+        if (!card.operation && body.expectedExecution !== undefined && !sameExecution(parseExecution(body.expectedExecution), execution)) {
+          fail('stale', 'The card’s execution method changed. Check the selection and start it again.')
+        }
+        if (!card.operation) await validateTarget(execution, source)
+        card.startedExecution = execution
+        if (execution.mode === 'bot') await botOperation(board, card, source, 'start')
+        if (execution.mode === 'session') await sessionOperation(board, card, source, 'start')
         card.column = 'doing'
         record(card, 'started')
       } else if (endpoint === 'submit') {
-        if (card.bot || card.column !== 'doing') fail('refused', 'Submit the result of manual work in progress.')
+        if (effectiveExecution(board, card).mode === 'bot' || card.column !== 'doing') fail('refused', 'Submit the result of work in progress outside Bot execution.')
         card.report = validateReport(body)
         card.column = 'review'
         record(card, 'submitted', card.report)
@@ -276,6 +366,7 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
         if (endpoint === 'return') {
           const feedback = pending?.feedback ?? text(body.feedback, 8000, 'your revision request')
           if (card.bot) await botOperation(board, card, source, 'return', { feedback, version })
+          if (effectiveExecution(board, card).mode === 'session') await sessionOperation(board, card, source, 'return', { feedback })
           delete card.report
           card.column = 'doing'
           record(card, 'returned', feedback)
@@ -301,9 +392,9 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
     }
     // Project registration may disappear while an asynchronous provider request runs.
     // Keep any already recorded intent recoverable instead of writing under a new project.
-    project(board.projectId)
+    const current = project(board.projectId)
     persist(board)
-    return snapshot(source)
+    return snapshot(current)
   }
 
   async function call(endpoint, body, peer) {
@@ -435,11 +526,12 @@ export function createBoardApi({ registry, getProvider, storage, warn = () => {}
 }
 
 export function apply(ctx, config = {}) {
-  let store, activeProvider
+  let store, activeProvider, activeSessionRunner
   const root = config.stateDir ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'mek-board')
   const api = createBoardApi({
     registry: ctx.workspaceRegistry,
     getProvider: () => activeProvider,
+    getSessionRunner: () => activeSessionRunner,
     storage: () => store ??= openBoardStore(root),
     warn: error => ctx.logger?.warn('mek-board: %s', error?.message),
   })
@@ -463,6 +555,19 @@ export function apply(ctx, config = {}) {
         }
       }
     }, 'MEK board Bot integration')
+  })
+  ctx.inject(['sessionController', 'sessions'], scope => {
+    const runner = createSessionRunner(scope)
+    scope.effect(() => {
+      activeSessionRunner = runner
+      api.providerChanged()
+      return () => {
+        if (activeSessionRunner === runner) {
+          activeSessionRunner = undefined
+          api.providerChanged()
+        }
+      }
+    }, 'MEK board Session execution')
   })
   ctx.effect(() => async () => { await api.close(); store?.close() }, 'MEK board persistence')
 }

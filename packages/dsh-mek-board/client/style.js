@@ -76,6 +76,10 @@ export const styles = `
 .mek-project-board-detail { max-width: 620px; width: 100%; justify-self: center; }
 .mek-project-board-detail h2 { font-size: 17px; }
 .mek-project-board-detail > button { justify-self: start; }
+.mek-project-board-execution { display: grid; gap: 6px; margin: 0; }
+.mek-project-board-execution > div { display: flex; flex-wrap: wrap; gap: 4px 9px; min-width: 0; }
+.mek-project-board-execution dt { color: var(--board-muted); }
+.mek-project-board-execution dd { margin: 0; overflow-wrap: anywhere; }
 .mek-project-board-detail p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mek-project-board-detail ul,.mek-project-board-detail ol { margin-block: 5px; padding-inline-start: 20px; }
 .mek-project-board-form,.mek-project-board-report { border: 1px solid var(--board-border); border-radius: 8px; padding: 10px; }

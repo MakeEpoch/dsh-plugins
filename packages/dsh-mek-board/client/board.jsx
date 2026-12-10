@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { boardTopic, mergeBoardEvent, newestBoard, request } from './api.js'
 import { styles } from './style.js'
+import { changeExecution, executionFor, executionReady } from './execution.js'
 
 let getLanguage = () => globalThis.navigator?.language
 export function configureLanguage(read) { getLanguage = read }
@@ -112,10 +113,65 @@ const actions = {
   accept: ['Accept result', '通过验收'],
 }
 
-function CardForm({ mode, card, cards, targets, sessionId, saving, execute, close }) {
+function executionLabel(execution, targets, planned = false) {
+  const mode = {
+    manual: label('Manual', '手动处理'),
+    session: planned ? label('New DSH session', '新建 DSH 会话') : label('DSH session', 'DSH 会话'),
+    bot: label('Bot', 'Bot'),
+  }[execution?.mode] ?? label('Manual', '手动处理')
+  if (execution?.mode !== 'bot') return mode
+  const target = targets.find(item => item.id === execution.target)
+  const worker = target?.workers?.find(item => item.id === execution.worker)
+  return [mode, target?.title ?? label('Unavailable target', '目标暂不可用'),
+    execution.worker ? worker?.title ?? label('Unavailable worker', '执行者暂不可用') : null].filter(Boolean).join(' · ')
+}
+
+function ExecutionSelect({ value, update, targets, inherit, defaultExecution, sessionAvailable }) {
+  const target = targets.find(item => item.id === value.target)
+  const workerPresent = target?.workers?.some(item => item.id === value.worker)
+  const fieldLabel = inherit ? label('Execution', '执行方式') : label('Default execution', '默认执行方式')
+  return <>
+    <label>{fieldLabel}<select value={value.mode} onChange={event => update(changeExecution(value, 'mode', event.target.value))}>
+      {inherit && <option value="inherit">{label('Project default', '继承项目默认')}</option>}
+      <option value="manual">{label('Manual', '手动处理')}</option>
+      <option value="session" disabled={sessionAvailable === false && value.mode !== 'session'}>{label('New DSH session', '新建 DSH 会话')}</option>
+      <option value="bot" disabled={!targets.length && value.mode !== 'bot'}>{label('Bot', 'Bot')}</option>
+    </select></label>
+    {value.mode === 'inherit' && <small className="mek-project-board-muted">{label('Project default', '项目默认')} · {executionLabel(defaultExecution, targets, true)}</small>}
+    {value.mode === 'bot' && <>
+      <label>{label('Bot or group', 'Bot 或群聊')}<select required value={value.target ?? ''} onChange={event => update(changeExecution(value, 'target', event.target.value))}>
+        <option value="">{label('Select a Bot or group', '选择 Bot 或群聊')}</option>
+        {value.target && !target && <option value={value.target}>{label('Unavailable target', '目标暂不可用')}</option>}
+        {targets.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>
+      {(target?.workers?.length > 0 || value.worker) && <label>{label('Worker', '执行 Bot')}<select value={value.worker ?? ''} onChange={event => update(changeExecution(value, 'worker', event.target.value))}>
+        <option value="">{label('Default worker', '默认执行者')}</option>
+        {value.worker && !workerPresent && <option value={value.worker}>{label('Unavailable worker', '执行者暂不可用')}</option>}
+        {target?.workers?.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>}
+    </>}
+  </>
+}
+
+function BoardSettings({ board, targets, saving, execute, close }) {
+  const [value, setValue] = useState(board.defaultExecution ?? { mode: 'manual' })
+  const [revision] = useState(board.revision)
+  const submit = async event => {
+    event.preventDefault()
+    if (await execute('settings', { revision, defaultExecution: value })) close()
+  }
+  return <form className="mek-project-board-form" onSubmit={submit} aria-label={label('Board settings', '看板设置')}>
+    <ExecutionSelect value={value} update={setValue} targets={targets} sessionAvailable={board.sessionAvailable} />
+    <div className="mek-project-board-actions">
+      <button type="button" disabled={saving} onClick={close}>{label('Cancel', '取消')}</button>
+      <button type="submit" disabled={saving || !executionReady(value, targets, board.sessionAvailable)} data-primary>{label('Save settings', '保存设置')}</button>
+    </div>
+  </form>
+}
+
+function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailable, sessionId, saving, execute, close }) {
   const edit = mode === 'edit' || mode === 'create'
-  const [bot, setBot] = useState(card?.bot?.target ?? '')
-  const [worker, setWorker] = useState(card?.bot?.worker ?? '')
+  const [execution, setExecution] = useState(() => executionFor(card, defaultExecution).configured)
   const requestId = useRef(null)
   const dependencyChoices = cards.filter(item => item.id !== card?.id && !item.external && (!item.archivedAt || item.column === 'done'))
   const submit = async event => {
@@ -130,8 +186,7 @@ function CardForm({ mode, card, cards, targets, sessionId, saving, execute, clos
         criteria: lines(String(form.get('criteria'))),
         dependencies: form.getAll('dependency'),
         attachments: lines(String(form.get('attachments'))),
-        ...(mode === 'create' || card.bot?.target !== bot || (card.bot?.worker ?? '') !== worker
-          ? { bot: bot ? { target: bot, ...(worker ? { worker } : {}) } : null } : {}),
+        execution,
         ...(mode === 'create' ? { requestId: requestId.current, ...(sessionId ? { sessionId } : {}) } : {}),
       }
     } else if (mode === 'return') {
@@ -144,7 +199,7 @@ function CardForm({ mode, card, cards, targets, sessionId, saving, execute, clos
     }
     if (await execute(mode, { ...(card ? { id: card.id, revision: card.revision, botVersion: card.botVersion } : {}), ...payload })) close()
   }
-  const selectedBot = targets.find(item => item.id === bot)
+  const unavailable = edit && !executionReady(execution, targets, sessionAvailable)
   return <form className="mek-project-board-form" onSubmit={submit} aria-label={label(...actions[mode])}>
     {edit ? <>
       <label>{label('Card title', '卡片标题')}<input autoFocus name="title" required maxLength={240} defaultValue={card?.title} /></label>
@@ -156,14 +211,7 @@ function CardForm({ mode, card, cards, targets, sessionId, saving, execute, clos
       {dependencyChoices.length > 0 && <label>{label('Prerequisite cards', '前置卡片')}<select name="dependency" multiple defaultValue={card?.dependencies ?? []}>
         {dependencyChoices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>}
-      {targets.length > 0 && <label>{label('Execution', '执行方式')}<select value={bot} onChange={event => { setBot(event.target.value); setWorker('') }}>
-        <option value="">{label('Manual', '手动处理')}</option>
-        {targets.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select></label>}
-      {selectedBot?.workers?.length > 0 && <label>{label('Worker', '执行 Bot')}<select value={worker} onChange={event => setWorker(event.target.value)}>
-        <option value="">{label('Default worker', '默认执行者')}</option>
-        {selectedBot.workers.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select></label>}
+      <ExecutionSelect value={execution} update={setExecution} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} inherit />
       {sessionId && mode === 'create' && <small>{label('Links to this conversation', '关联当前会话')}</small>}
     </> : mode === 'return' ? <label>{label('Changes needed', '需要修改什么')}<textarea autoFocus required name="feedback" rows={4} /></label>
       : <>
@@ -173,7 +221,7 @@ function CardForm({ mode, card, cards, targets, sessionId, saving, execute, clos
       </>}
     <div className="mek-project-board-actions">
       <button type="button" disabled={saving} onClick={close}>{label('Cancel', '取消')}</button>
-      <button type="submit" disabled={saving} data-primary>{label(...actions[mode])}</button>
+      <button type="submit" disabled={saving || unavailable} data-primary>{label(...actions[mode])}</button>
     </div>
   </form>
 }
@@ -214,20 +262,29 @@ function CardQuestion({ card, saving, execute }) {
   </form>
 }
 
-function CardDetails({ card, cards, targets, saving, execute, openSession, openBotTask, back }) {
+function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, back }) {
   const [editing, setEditing] = useState(null)
   const action = (mode, standalone = false) => <button type="button" disabled={saving} data-primary={standalone || undefined}
     onClick={() => setEditing({ mode, card })}>{label(...actions[mode])}</button>
   const dependencies = card.dependencies?.flatMap(id => cards.find(item => item.id === id) ?? [])
-  const move = endpoint => void execute(endpoint, { id: card.id, revision: card.revision })
   const external = card.external === true
+  const { configured, effective } = executionFor(card, defaultExecution)
+  const move = endpoint => void execute(endpoint, { id: card.id, revision: card.revision,
+    ...(endpoint === 'start' && !card.pendingAction ? { expectedExecution: effective } : {}),
+  })
+  const startBlocked = !executionReady(effective, targets, sessionAvailable)
+  const sourceSession = card.originSessionId ?? card.sessionId
   return <article className="mek-project-board-detail" data-board-detail={card.id}>
     <button type="button" onClick={back}>{label('Back to board', '返回看板')}</button>
     <div className="mek-project-board-subtitle"><span>{status(card.column)}</span>{card.archivedAt && <span>{label('Archived', '已归档')}</span>}</div>
     <h2>{card.title}</h2>
     {card.instruction && card.instruction !== card.title && <p>{card.instruction}</p>}
-    {(card.originSessionId ?? card.sessionId) && <button type="button" onClick={() => openSession(card.originSessionId ?? card.sessionId)}>{label('Open source conversation', '查看原会话')} ↗</button>}
-    {card.executionSessionId && card.executionSessionId !== (card.originSessionId ?? card.sessionId) &&
+    <dl className="mek-project-board-execution">
+      <div><dt>{label('Execution source', '执行来源')}</dt><dd>{configured.mode === 'inherit' ? label('Project default', '继承项目默认') : label('Set on this card', '卡片单独设置')}</dd></div>
+      <div><dt>{label('Execution mode', '实际执行方式')}</dt><dd>{executionLabel(effective, targets, card.column === 'todo')}</dd></div>
+    </dl>
+    {sourceSession && sourceSession !== card.executionSessionId && <button type="button" onClick={() => openSession(sourceSession)}>{label('Open source conversation', '查看原会话')} ↗</button>}
+    {card.executionSessionId &&
       <button type="button" onClick={() => openSession(card.executionSessionId)}>{label('Open execution conversation', '查看执行会话')} ↗</button>}
     {external && card.targetId && openBotTask && <button type="button" onClick={() => openBotTask(card.targetId, card.sourceId ?? card.id.replace(/^bot:/, ''))}>{label('Open Bot tasks', '查看 Bot 任务')} ↗</button>}
     {card.attachments?.length > 0 && <section><strong>{label('Inputs', '输入引用')}</strong><ul>{card.attachments.map(item => <li key={item}>{item}</li>)}</ul></section>}
@@ -241,13 +298,13 @@ function CardDetails({ card, cards, targets, saving, execute, openSession, openB
     </section>}
     {card.pendingAction && !external && <button type="button" disabled={saving} onClick={() => move(card.pendingAction)}>{label('Retry pending action', '重试待确认操作')}</button>}
     {card.decision && !external && !card.pendingAction && <CardQuestion key={card.decision.id} card={card} saving={saving} execute={execute} />}
-    {editing ? <CardForm key={editing.mode} mode={editing.mode} card={editing.card} cards={cards} targets={targets}
+    {editing ? <CardForm key={editing.mode} mode={editing.mode} card={editing.card} cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable}
       saving={saving} execute={execute} close={() => setEditing(null)} /> : !card.archivedAt && !external && !card.pendingAction && <div className="mek-project-board-actions">
       {card.column === 'todo' && <>
         {action('edit')}
-        <button type="button" disabled={saving || card.blockedBy?.length > 0} data-primary onClick={() => move('start')}>{label('Start', '开始')}</button>
+        <button type="button" disabled={saving || startBlocked || card.blockedBy?.length > 0} data-primary onClick={() => move('start')}>{label('Start', '开始')}</button>
       </>}
-      {card.column === 'doing' && !card.bot && action('submit', true)}
+      {card.column === 'doing' && effective.mode !== 'bot' && action('submit', true)}
       {card.column === 'review' && <>{action('return')}{action('accept', true)}</>}
       {(card.column === 'todo' || card.column === 'done') && <button type="button" disabled={saving} onClick={() => move('archive')}>{label('Archive', '归档')}</button>}
     </div>}
@@ -255,18 +312,19 @@ function CardDetails({ card, cards, targets, saving, execute, openSession, openB
   </article>
 }
 
-function Card({ item, select, draggable, drag, drop, endDrag, shift, busy, start }) {
+function Card({ item, select, draggable, drag, drop, endDrag, shift, busy, start, startBlocked, execution }) {
   return <article className="mek-project-board-card" data-board-card={item.id} draggable={draggable}
     onDragStart={draggable ? event => drag(event, item.id) : undefined}
     onDragEnd={endDrag} onDragOver={draggable ? event => event.preventDefault() : undefined}
     onDrop={draggable ? event => drop(event, item.id) : undefined}>
     <button type="button" className="mek-project-board-card-title" onClick={select}>{item.title}</button>
+    {execution && <small>{label('Execution', '执行')} · {execution}</small>}
     {item.report?.summary && <small>{item.report.summary}</small>}
     {item.waitForUser && <small>{label('Needs your answer', '等你回复')}</small>}
     {item.external && <small>{label('Linked Bot task', '关联的 Bot 任务')}</small>}
     {item.blockedBy?.length > 0 && <small>{label('Waiting for ', '等待 ')}{item.blockedBy.map(entry => entry.title).join(' · ')}</small>}
     {draggable && <div className="mek-project-board-actions">
-      <button type="button" disabled={busy || item.blockedBy?.length > 0} onClick={start}>{label('Start', '开始')}</button>
+      <button type="button" disabled={busy || startBlocked || item.blockedBy?.length > 0} onClick={start}>{label('Start', '开始')}</button>
       {shift && <>
         <button type="button" aria-label={label('Move earlier', '向前移动')} disabled={!shift.earlier || busy} onClick={() => shift.move(-1)}>↑</button>
         <button type="button" aria-label={label('Move later', '向后移动')} disabled={!shift.later || busy} onClick={() => shift.move(1)}>↓</button>
@@ -280,6 +338,7 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
   const [expanded, expand] = useState(false)
   const [active, select] = useState('')
   const [create, setCreate] = useState(false)
+  const [settings, setSettings] = useState(false)
   const [includeArchived, toggleArchived] = useState(false)
   const [needsMe, toggleNeedsMe] = useState(false)
   const [query, setQuery] = useState('')
@@ -287,10 +346,12 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
   const focus = useRef(null)
   const cards = data.cards ?? empty
   const targets = data.botTargets ?? empty
+  const defaultExecution = data.defaultExecution ?? { mode: 'manual' }
+  const sessionAvailable = data.sessionAvailable !== false
   const selected = cards.find(item => item.id === active)
   const backlog = cards.filter(item => item.column === 'todo' && !item.archivedAt && !item.external && !item.pendingAction)
   const execute = (endpoint, payload) => mutate(endpoint, payload)
-  const start = card => void execute('start', { id: card.id, revision: card.revision })
+  const start = (card, execution) => void execute('start', { id: card.id, revision: card.revision, expectedExecution: execution })
   const reorder = (id, destination) => {
     const index = backlog.findIndex(item => item.id === id)
     if (saving || index < 0 || destination < 0 || destination >= backlog.length || index === destination) return
@@ -307,13 +368,17 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
   const archived = includeArchived ? shown.filter(item => item.archivedAt) : []
   const body = <div className="mek-project-board-content" ref={focus}>
     <div className="mek-project-board-toolbar">
-      <button type="button" data-primary onClick={() => { select(''); setCreate(true) }}>{label('New card', '新建卡片')}</button>
+      <button type="button" data-primary onClick={() => { select(''); setSettings(false); setCreate(true) }}>{label('New card', '新建卡片')}</button>
+      <button type="button" aria-expanded={settings} onClick={() => {
+        select(''); setCreate(false); setSettings(value => !value)
+      }}>{label('Board settings', '看板设置')}</button>
       <button type="button" onClick={() => expand(!expanded)}>{expanded ? label('Close expanded board', '收起看板') : label('Expand board', '展开看板')}</button>
       <button type="button" onClick={refresh}>{label('Refresh', '刷新')}</button>
     </div>
     {error && <p role="alert" className="mek-project-board-error">{error}</p>}
-    {create ? <CardForm mode="create" cards={cards} targets={targets} sessionId={sessionId} saving={saving} execute={execute} close={() => setCreate(false)} />
-      : selected ? <CardDetails key={selected.id} card={selected} cards={cards} targets={targets} saving={saving}
+    {settings ? <BoardSettings board={data} targets={targets} saving={saving} execute={execute} close={() => setSettings(false)} />
+      : create ? <CardForm mode="create" cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} sessionId={sessionId} saving={saving} execute={execute} close={() => setCreate(false)} />
+      : selected ? <CardDetails key={selected.id} card={selected} cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} saving={saving}
         execute={execute} openSession={openSession} openBotTask={openBotTask} back={() => {
           select('')
           requestAnimationFrame(() => focus.current?.querySelector(`[data-board-card="${CSS.escape(selected.id)}"] button`)?.focus())
@@ -328,19 +393,14 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
           <div className="mek-project-board-columns">
             {columns.map(([id, en, zh]) => {
               const items = visible(id)
-              return <section aria-label={label(en, zh)} data-board-column={id} key={id}
-                onDragOver={id === 'doing' ? event => { if (dragged.current) event.preventDefault() } : undefined}
-                onDrop={id === 'doing' ? event => {
-                  event.preventDefault()
-                  const item = backlog.find(candidate => candidate.id === dragged.current)
-                  if (item && !saving && !item.blockedBy?.length) start(item)
-                  clearDrag()
-                } : undefined}>
+              return <section aria-label={label(en, zh)} data-board-column={id} key={id}>
                 <h2>{label(en, zh)} <span>{items.length}</span></h2>
                 {items.map(item => {
                   const index = backlog.indexOf(item)
+                  const { effective } = executionFor(item, defaultExecution)
                   return <Card key={item.id} item={item} busy={saving} select={() => select(item.id)}
-                    draggable={index >= 0} start={() => start(item)} endDrag={clearDrag}
+                    draggable={index >= 0} startBlocked={!executionReady(effective, targets, sessionAvailable)} start={() => start(item, effective)}
+                    execution={id === 'todo' && !item.external ? executionLabel(effective, targets, true) : undefined} endDrag={clearDrag}
                     shift={index >= 0 && backlog.length > 1 ? { earlier: index > 0, later: index + 1 < backlog.length, move: delta => reorder(item.id, index + delta) } : null}
                     drag={(event, id) => { dragged.current = id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id) }}
                     drop={event => { event.preventDefault(); event.stopPropagation(); if (dragged.current) reorder(dragged.current, index); clearDrag() }} />

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { changeExecution, executionFor, executionReady } from './client/execution.js'
 import { boardTopic, newestBoard, request } from './client/api.js'
 
 test('draws only the intended project and ignores older snapshots', () => {
@@ -61,4 +62,34 @@ test('the shipped entry integrates with the Session Header More menu and native 
   menu.resolve({ sessionId: 'session-b' })[0].run()
   menu.resolve({ sessionId: 'session-a' })[0].run()
   assert.deepEqual(called, ['mek-project-board'])
+})
+
+
+test('new cards inherit execution while old manual and Bot cards keep their existing behavior', () => {
+  const session = { mode: 'session' }
+  assert.deepEqual(executionFor(undefined, session), { configured: { mode: 'inherit' }, effective: session })
+  assert.deepEqual(executionFor({}, session), { configured: { mode: 'manual' }, effective: { mode: 'manual' } })
+  const bot = { mode: 'bot', target: 'lead', worker: 'coder' }
+  assert.deepEqual(executionFor({ bot }, session), { configured: bot, effective: bot })
+  assert.deepEqual(executionFor({ execution: { mode: 'inherit' } }, undefined).effective, { mode: 'manual' })
+})
+
+test('a previously started card displays its frozen mode while waiting cards show the current project default', () => {
+  const card = { execution: { mode: 'inherit' } }
+  assert.deepEqual(executionFor(card, { mode: 'session' }).effective, { mode: 'session' })
+  const manual = { mode: 'manual' }
+  const effectiveExecution = { mode: 'bot', target: 'lead' }
+  assert.deepEqual(executionFor({ ...card, effectiveExecution }, manual).effective, effectiveExecution)
+})
+
+test('switching execution modes or Bot targets clears incompatible assignments', () => {
+  const previous = { mode: 'bot', target: 'lead', worker: 'coder' }
+  const targets = [{ id: 'lead', workers: [{ id: 'coder' }] }, { id: 'second' }]
+  assert.deepEqual(changeExecution(previous, 'mode', 'session'), { mode: 'session' })
+  assert.deepEqual(changeExecution(previous, 'target', 'second'), { mode: 'bot', target: 'second' })
+  assert.deepEqual(changeExecution(previous, 'worker', ''), { mode: 'bot', target: 'lead' })
+  assert.equal(executionReady(previous, targets), true)
+  assert.equal(executionReady({ ...previous, target: 'second' }, targets), false)
+  assert.equal(executionReady({ mode: 'session' }, []), true)
+  assert.equal(executionReady({ mode: 'session' }, [], false), false)
 })

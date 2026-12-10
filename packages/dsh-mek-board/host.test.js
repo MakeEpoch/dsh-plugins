@@ -11,7 +11,7 @@ import { mergeBoardEvent } from './client/api.js'
 const owner = { principal: { kind: 'owner' } }
 const other = { principal: { kind: 'share' } }
 
-function fixture(t, provider) {
+function fixture(t, provider, sessionRunner) {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-mek-board-test-'))
   const store = openBoardStore(directory)
   const workspaces = [
@@ -19,7 +19,7 @@ function fixture(t, provider) {
     { id: 'project-b', title: 'Work B', sessionIds: ['session-b'] },
   ]
   const registry = { list: () => workspaces, get: id => workspaces.find(item => item.id === id) }
-  const api = createBoardApi({ registry, storage: () => store, getProvider: () => provider })
+  const api = createBoardApi({ registry, storage: () => store, getProvider: () => provider, sessionRunner })
   function setProvider(next) {
     provider = next
     api.providerChanged()
@@ -32,7 +32,7 @@ function fixture(t, provider) {
   const call = (endpoint, payload, peer = owner) => api.call(endpoint, payload, peer)
   const create = (title, fields = {}, projectId = 'project-a') => call('create', { projectId, requestId: title, title, ...fields })
   const action = (endpoint, card, fields = {}, projectId = 'project-a') => call(endpoint, { projectId, id: card.id, revision: card.revision, ...fields })
-  return { api, call, create, action, directory, workspaces, setProvider }
+  return { api, call, create, action, directory, workspaces, setProvider, store }
 }
 
 test('project identity and Session association come from DSH and all requests are owner scoped', async t => {
@@ -285,4 +285,127 @@ test('owner-only DSH Fetch routes support hosts that omit Peer and reject an exp
   assert.match(new TextDecoder().decode((await reader.read()).value), /"kind":"ready"/)
   assert.match(new TextDecoder().decode((await reader.read()).value), /"event":"board"/)
   await reader.cancel()
+})
+
+test('new cards inherit the project default and old cards keep the original execution mode', async t => {
+  const provider = {
+    version: 1,
+    listTargets: async () => [{ id: 'chief', title: 'Chief' }],
+    dispatch: async () => ({ id: 'work' }),
+    read: async () => ({ column: 'doing', version: 1 }),
+  }
+  const f = fixture(t, provider)
+  assert.deepEqual((await f.call('read', { projectId: 'project-a' })).defaultExecution, { mode: 'manual' })
+  await f.create('From previous manual version')
+  await f.create('From previous Bot version', { bot: { target: 'chief' } })
+  const raw = f.store.read('project-a')
+  for (const card of raw.cards) delete card.execution
+  f.store.save(raw)
+
+  await assert.rejects(f.call('settings', { projectId: 'project-a', revision: raw.revision, defaultExecution: { mode: 'inherit' } }), { code: 'invalid' })
+  const defaults = await f.call('settings', { projectId: 'project-a', revision: raw.revision, defaultExecution: { mode: 'session' } })
+  assert.deepEqual(defaults.cards.map(card => card.effectiveExecution.mode), ['manual', 'bot'])
+  await assert.rejects(f.call('settings', { projectId: 'project-a', revision: raw.revision, defaultExecution: { mode: 'manual' } }), { code: 'stale' })
+  const current = await f.create('Use current default')
+  assert.deepEqual(current.cards[2].execution, { mode: 'inherit' })
+  assert.deepEqual(current.cards[2].effectiveExecution, { mode: 'session' })
+  const overridden = (await f.create('Use manual', { execution: { mode: 'manual' } })).cards[3]
+  assert.deepEqual(overridden.effectiveExecution, { mode: 'manual' })
+  assert.equal((await f.action('start', overridden)).cards[3].column, 'doing')
+})
+
+test('an inherited Bot card dispatches only after Start and freezes the selected target', async t => {
+  const calls = []
+  const f = fixture(t, {
+    version: 1,
+    listTargets: async ({ projectId }) => projectId === 'project-a' ? [{ id: 'chief', title: 'Chief' }] : [],
+    async dispatch(call) { calls.push(call); return { id: 'formal-task' } },
+    read: async () => ({ column: 'doing', version: 1 }),
+  })
+  const board = await f.create('Inherit execution')
+  const card = board.cards[0]
+  const set = await f.call('settings', { projectId: 'project-a', revision: board.revision, defaultExecution: { mode: 'bot', target: 'chief' } })
+  assert.equal(calls.length, 0)
+  await assert.rejects(f.action('start', card, { expectedExecution: card.effectiveExecution }), { code: 'stale' })
+  const started = await f.action('start', set.cards[0], { expectedExecution: set.cards[0].effectiveExecution })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].card.bot, { target: 'chief' })
+  assert.equal(started.cards[0].bot.id, 'formal-task')
+  const changed = await f.call('settings', { projectId: 'project-a', revision: started.revision, defaultExecution: { mode: 'manual' } })
+  assert.deepEqual(changed.cards[0].effectiveExecution, { mode: 'bot', target: 'chief' })
+  await assert.rejects(f.call('settings', { projectId: 'project-b', revision: 0, defaultExecution: { mode: 'bot', target: 'chief' } }), { code: 'forbidden' })
+})
+
+test('native Session retries preserve the execution Session and feedback continues in that Session', async t => {
+  const starts = [], returns = []
+  const f = fixture(t, undefined, {
+    async start(call) {
+      starts.push(call)
+      const id = call.card.executionSessionId ?? 'execution-session'
+      if (!f.workspaces[0].sessionIds.includes(id)) f.workspaces[0].sessionIds.push(id)
+      call.rememberSession(id)
+      const saved = f.store.read('project-a').cards[0]
+      assert.equal(saved.executionSessionId, id)
+      assert.equal(saved.operation?.id, call.operationId, 'link is durable before the runner submits work')
+      if (starts.length === 1) throw new Error('Transport interrupted after accepting the prompt.')
+      return { sessionId: id }
+    },
+    async return(call) { returns.push(call); return { sessionId: call.card.executionSessionId } },
+  })
+  const settings = await f.call('settings', { projectId: 'project-a', revision: 0, defaultExecution: { mode: 'session' } })
+  assert.equal(settings.sessionAvailable, true)
+  const card = (await f.create('Run inside DSH', { sessionId: 'session-a' })).cards[0]
+  assert.equal(starts.length, 0)
+  await assert.rejects(f.action('start', card), { code: 'pending' })
+  const pending = await f.call('read', { projectId: 'project-a' })
+  assert.equal(pending.cards[0].executionSessionId, 'execution-session')
+  const changed = await f.call('settings', { projectId: 'project-a', revision: pending.revision, defaultExecution: { mode: 'manual' } })
+  assert.equal(changed.cards[0].effectiveExecution.mode, 'session')
+  const doing = (await f.action('start', changed.cards[0])).cards[0]
+  assert.equal(doing.column, 'doing')
+  assert.equal(doing.executionSessionId, 'execution-session')
+  assert.equal(starts[1].operationId, starts[0].operationId)
+  assert.equal(starts[1].card.executionSessionId, 'execution-session')
+  const review = (await f.action('submit', doing, { summary: 'Result', evidence: 'Inspected log.' })).cards[0]
+  const returned = (await f.action('return', review, { feedback: 'Check the second path.' })).cards[0]
+  assert.equal(returned.column, 'doing')
+  assert.equal(returns[0].feedback, 'Check the second path.')
+  assert.equal(returns[0].card.executionSessionId, 'execution-session')
+})
+
+test('editing a legacy pending Bot card removes its binding and source without changing its identity', async t => {
+  const origins = []
+  const f = fixture(t, { version: 1, listTargets: async () => [{ id: 'chief', title: 'Chief' }] }, {
+    async start(call) {
+      origins.push(call.card.sessionId)
+      f.workspaces[0].sessionIds.push('dedicated-session')
+      call.rememberSession('dedicated-session')
+      return { sessionId: 'dedicated-session' }
+    },
+    async return(call) { return { sessionId: call.card.executionSessionId } },
+  })
+  for (const mode of ['session', 'inherit', 'manual']) await f.create(mode, { bot: { target: 'chief' }, sessionId: 'session-a' })
+  const saved = f.store.read('project-a')
+  for (const card of saved.cards) delete card.execution
+  f.store.save(saved)
+  for (const [index, mode] of ['session', 'inherit', 'manual'].entries()) {
+    const card = saved.cards[index]
+    const edited = (await f.action('edit', card, { execution: { mode }, sessionId: null })).cards[index]
+    assert.equal(edited.id, card.id)
+    assert.equal(edited.bot, undefined)
+    assert.equal(edited.sessionId, undefined)
+    const started = await f.action('start', edited)
+    const doing = started.cards[index]
+    if (mode === 'session') {
+      assert.equal(doing.executionSessionId, 'dedicated-session')
+      assert.ok(started.sessionIds.includes('dedicated-session'))
+    }
+    const returned = (await f.action('submit', doing, { summary: 'Ready', evidence: 'Verified.' })).cards[index]
+    const rework = (await f.action('return', returned, { feedback: 'Check again.' })).cards[index]
+    const review = (await f.action('submit', rework, { summary: 'Rechecked', evidence: 'Tests passed.' })).cards[index]
+    const accepted = (await f.action('accept', review)).cards[index]
+    assert.equal(accepted.column, 'done')
+    assert.equal(accepted.bot, undefined)
+  }
+  assert.deepEqual(origins, [undefined])
 })
