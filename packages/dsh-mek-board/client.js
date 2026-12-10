@@ -38,7 +38,7 @@ __export(index_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(index_exports);
-var import_react3 = __toESM(require("react"), 1);
+var import_react4 = __toESM(require("react"), 1);
 
 // client/board.jsx
 var import_react = __toESM(require("react"), 1);
@@ -88,7 +88,7 @@ var styles = `
 }
 .mek-project-board { box-sizing: border-box; min-width: 0; padding: 12px; overflow: auto; }
 .mek-board-drawer {
-  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(424px, 100vw); max-width: none;
+  position: fixed; inset: 0 0 0 auto; margin: 0; max-width: 100%; overflow: hidden;
   height: 100dvh; max-height: none; box-sizing: border-box; padding: 0;
   border: 0; border-left: 1px solid var(--board-border); background: var(--board-bg); overscroll-behavior: contain;
 }
@@ -96,6 +96,16 @@ var styles = `
 @keyframes mek-project-board-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @media(prefers-reduced-motion: reduce) { .mek-board-drawer[open] { animation: none; } }
 .mek-board-drawer > .mek-project-board { flex: 1; }
+.mek-board-drawer-grip {
+  position: absolute; inset: 0 auto 0 0; z-index: 1; width: 12px; cursor: ew-resize;
+  touch-action: none; user-select: none;
+}
+.mek-board-drawer-grip::after {
+  content: ''; position: absolute; top: 50%; left: 2px; width: 3px; height: 40px;
+  transform: translateY(-50%); border-radius: 2px; background: var(--board-border);
+}
+.mek-board-drawer-grip:is(:hover,:focus-visible,:active)::after { background: var(--board-accent); }
+.mek-board-drawer-grip:focus-visible { outline: 2px solid var(--board-accent); outline-offset: -2px; }
 .mek-board-drawer > header {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   border-bottom: 1px solid var(--board-border); padding: 10px 12px;
@@ -161,6 +171,13 @@ var styles = `
 .mek-project-board-error { color: var(--board-error); }
 .mek-project-board-history summary { cursor: pointer; }
 .mek-project-board-history time { margin-inline-start: 6px; color: var(--board-muted); font-size: 11px; }
+.mek-project-board-content { container: mek-board-content / inline-size; }
+@container mek-board-content (min-width: 540px) {
+  .mek-project-board-columns { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@container mek-board-content (min-width: 960px) {
+  .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
 .mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); align-items: stretch; }
 .mek-board-expanded .mek-project-board-columns > section { min-height: 115px; }
 @media(max-width: 760px) { .mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(2,minmax(0,1fr)); } }
@@ -597,18 +614,121 @@ function BoardPanel({ sessionId, projectId, getEvents, openSession, openBotTask,
   )) : !projects.failure && /* @__PURE__ */ import_react.default.createElement("p", { role: "status" }, label("Loading projects…", "正在加载项目…")));
 }
 
-// client/timeline.jsx
+// client/drawer.jsx
 var import_react2 = __toESM(require("react"), 1);
+var defaultWidth = 424;
+var storageKey = () => "mek.board.drawerWidth:" + new URL(".", document.baseURI).pathname;
+function readWidth() {
+  try {
+    const saved = Number(localStorage.getItem(storageKey()));
+    if (Number.isFinite(saved) && saved > 0) return saved;
+  } catch {
+  }
+  return defaultWidth;
+}
+function saveWidth(width) {
+  try {
+    localStorage.setItem(storageKey(), String(width));
+  } catch {
+  }
+}
+function BoardDrawer({ close, children }) {
+  const ref = (0, import_react2.useRef)(null);
+  const drag = (0, import_react2.useRef)(null);
+  const [preferred, setPreferred] = (0, import_react2.useState)(readWidth);
+  const [maximum, setMaximum] = (0, import_react2.useState)(() => document.documentElement.clientWidth);
+  const minimum = Math.min(320, maximum);
+  const clamp = (value) => Math.min(maximum, Math.max(minimum, Math.round(value)));
+  const width = clamp(preferred);
+  (0, import_react2.useLayoutEffect)(() => {
+    const node = ref.current;
+    node.showModal();
+    const update = () => setMaximum(document.documentElement.clientWidth);
+    update();
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      node.close();
+    };
+  }, []);
+  function begin(event) {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { id: event.pointerId, x: event.clientX, width, preferred };
+  }
+  function resize(event, finish = false) {
+    const start = drag.current;
+    if (start?.id !== event.pointerId) return;
+    const next = clamp(start.width + start.x - event.clientX);
+    setPreferred(next === start.width ? start.preferred : next);
+    if (finish) {
+      drag.current = null;
+      if (next !== start.width) saveWidth(next);
+    }
+  }
+  function cancel(event) {
+    if (drag.current?.id !== event.pointerId) return;
+    setPreferred(drag.current.preferred);
+    drag.current = null;
+  }
+  function keyDown(event) {
+    const widths = { ArrowLeft: width + 32, ArrowRight: width - 32, Home: minimum, End: maximum };
+    if (!Object.hasOwn(widths, event.key)) return;
+    event.preventDefault();
+    const next = clamp(widths[event.key]);
+    setPreferred(next);
+    saveWidth(next);
+  }
+  return /* @__PURE__ */ import_react2.default.createElement(
+    "dialog",
+    {
+      className: "mek-board-drawer",
+      ref,
+      style: { width },
+      "aria-label": label("Project board drawer", "项目看板抽屉"),
+      onCancel: (event) => {
+        event.preventDefault();
+        close();
+      }
+    },
+    /* @__PURE__ */ import_react2.default.createElement("style", null, styles),
+    /* @__PURE__ */ import_react2.default.createElement("header", null, /* @__PURE__ */ import_react2.default.createElement("strong", null, label("Project board", "项目看板")), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: close, "aria-label": label("Close project board", "关闭项目看板") }, "×")),
+    /* @__PURE__ */ import_react2.default.createElement(
+      "div",
+      {
+        className: "mek-board-drawer-grip",
+        role: "separator",
+        tabIndex: 0,
+        "aria-orientation": "vertical",
+        "aria-label": label("Resize project board", "调整看板宽度"),
+        title: label("Drag to resize the board", "拖动调整看板宽度"),
+        "aria-valuemin": minimum,
+        "aria-valuemax": maximum,
+        "aria-valuenow": width,
+        onPointerDown: begin,
+        onPointerMove: (event) => resize(event),
+        onPointerUp: (event) => resize(event, true),
+        onLostPointerCapture: cancel,
+        onPointerCancel: cancel,
+        onKeyDown: keyDown
+      }
+    ),
+    children
+  );
+}
+
+// client/timeline.jsx
+var import_react3 = __toESM(require("react"), 1);
 var empty2 = {};
 function useStore(store) {
-  const subscribe = (0, import_react2.useCallback)((listener) => store ? store.subscribe(listener) : () => {
+  const subscribe = (0, import_react3.useCallback)((listener) => store ? store.subscribe(listener) : () => {
   }, [store]);
-  const snapshot = (0, import_react2.useCallback)(() => store ? store.getSnapshot() : empty2, [store]);
-  return (0, import_react2.useSyncExternalStore)(subscribe, snapshot);
+  const snapshot = (0, import_react3.useCallback)(() => store ? store.getSnapshot() : empty2, [store]);
+  return (0, import_react3.useSyncExternalStore)(subscribe, snapshot);
 }
 function useTimeline(sessions, id2, attempt) {
-  const [result, setResult] = (0, import_react2.useState)(null);
-  (0, import_react2.useEffect)(() => {
+  const [result, setResult] = (0, import_react3.useState)(null);
+  (0, import_react3.useEffect)(() => {
     if (!id2) return;
     const controller = new AbortController();
     let ref, stopSession, stopTimeline;
@@ -661,9 +781,9 @@ function Steps({ tasks, label: label2 }) {
   }
   function list(parent) {
     const children = branches.get(parent);
-    return children?.length ? /* @__PURE__ */ import_react2.default.createElement("ul", null, children.map((task) => /* @__PURE__ */ import_react2.default.createElement("li", { key: task.id }, /* @__PURE__ */ import_react2.default.createElement("strong", null, task.title), " · ", titles[task.status] ?? task.status, [task.description, task.note, task.details].filter(Boolean).map((line, index) => /* @__PURE__ */ import_react2.default.createElement("p", { key: index }, line)), list(task.id)))) : null;
+    return children?.length ? /* @__PURE__ */ import_react3.default.createElement("ul", null, children.map((task) => /* @__PURE__ */ import_react3.default.createElement("li", { key: task.id }, /* @__PURE__ */ import_react3.default.createElement("strong", null, task.title), " · ", titles[task.status] ?? task.status, [task.description, task.note, task.details].filter(Boolean).map((line, index) => /* @__PURE__ */ import_react3.default.createElement("p", { key: index }, line)), list(task.id)))) : null;
   }
-  return list(null) ?? /* @__PURE__ */ import_react2.default.createElement("p", null, label2("No saved steps.", "没有已保存的步骤。"));
+  return list(null) ?? /* @__PURE__ */ import_react3.default.createElement("p", null, label2("No saved steps.", "没有已保存的步骤。"));
 }
 function openOfficialTimeline(ctx, sessionId, onNavigate) {
   const mounted = ctx.sidebarRight.mounted;
@@ -695,9 +815,9 @@ function openOfficialTimeline(ctx, sessionId, onNavigate) {
   }
 }
 function History({ ctx, initial, sessionIds, cards, label: label2, onNavigate }) {
-  const [chosen, select] = (0, import_react2.useState)(initial);
-  const [attempt, retry] = (0, import_react2.useState)(0);
-  const [error, setError] = (0, import_react2.useState)("");
+  const [chosen, select] = (0, import_react3.useState)(initial);
+  const [attempt, retry] = (0, import_react3.useState)(0);
+  const [error, setError] = (0, import_react3.useState)("");
   const id2 = sessionIds.includes(chosen) ? chosen : initial;
   const view = useTimeline(ctx.sessions, id2, attempt);
   const summaries = useStore(ctx.sessions.list);
@@ -716,16 +836,16 @@ function History({ ctx, initial, sessionIds, cards, label: label2, onNavigate })
       setError(e.message);
     }
   };
-  return /* @__PURE__ */ import_react2.default.createElement("div", { className: "mek-board-history" }, /* @__PURE__ */ import_react2.default.createElement("label", null, label2("Source session", "来源会话"), /* @__PURE__ */ import_react2.default.createElement("select", { value: id2, onChange: (e) => {
+  return /* @__PURE__ */ import_react3.default.createElement("div", { className: "mek-board-history" }, /* @__PURE__ */ import_react3.default.createElement("label", null, label2("Source session", "来源会话"), /* @__PURE__ */ import_react3.default.createElement("select", { value: id2, onChange: (e) => {
     setError("");
     select(e.target.value);
-  } }, sessionIds.map((value) => /* @__PURE__ */ import_react2.default.createElement("option", { key: value, value }, summaries.byId[value]?.displayTitle ?? value)))), view === void 0 ? /* @__PURE__ */ import_react2.default.createElement("p", { role: "status" }, label2("Loading history…", "正在加载历史…")) : !view || view.error ? /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, label2("Session history is unavailable.", "暂时无法读取会话历史。"), " ", /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => retry((n) => n + 1) }, label2("Retry", "重试"))) : /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, view.trees.length === 0 && /* @__PURE__ */ import_react2.default.createElement("p", null, label2("No saved task trees in this session.", "这个会话没有已保存的任务树。")), view.trees.map((tree) => /* @__PURE__ */ import_react2.default.createElement("details", { key: JSON.stringify([id2, tree.id]), "data-tree-id": tree.id, "data-session-id": id2 }, /* @__PURE__ */ import_react2.default.createElement("summary", null, tree.title), linked.has(tree.id) && /* @__PURE__ */ import_react2.default.createElement("p", null, label2("Linked card", "关联卡片"), " · ", linked.get(tree.id)), tree.description && /* @__PURE__ */ import_react2.default.createElement("p", null, tree.description), /* @__PURE__ */ import_react2.default.createElement(Steps, { tasks: tree.tasks, label: label2 }))), view.reports.filter((report) => report.source !== "no-activity").map((report) => /* @__PURE__ */ import_react2.default.createElement("details", { key: JSON.stringify([id2, report.id]) }, /* @__PURE__ */ import_react2.default.createElement("summary", null, label2("Report", "报告"), " · ", new Date(report.end).toLocaleString()), ["progress", "uncertainties", "userActions"].map((field, i) => report.summary?.[field]?.length > 0 && /* @__PURE__ */ import_react2.default.createElement("section", { key: field }, /* @__PURE__ */ import_react2.default.createElement("strong", null, [label2("Progress", "进展"), label2("Uncertainties", "待核实"), label2("User actions", "需要处理")][i]), /* @__PURE__ */ import_react2.default.createElement("ul", null, report.summary[field].map((line, n) => /* @__PURE__ */ import_react2.default.createElement("li", { key: n }, line)))))))), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => void open() }, archived ? label2("Restore and open in Timeline", "恢复会话并打开官方时间线") : label2("Open in Timeline", "打开官方时间线")), error && /* @__PURE__ */ import_react2.default.createElement("p", { role: "alert" }, error));
+  } }, sessionIds.map((value) => /* @__PURE__ */ import_react3.default.createElement("option", { key: value, value }, summaries.byId[value]?.displayTitle ?? value)))), view === void 0 ? /* @__PURE__ */ import_react3.default.createElement("p", { role: "status" }, label2("Loading history…", "正在加载历史…")) : !view || view.error ? /* @__PURE__ */ import_react3.default.createElement("p", { role: "alert" }, label2("Session history is unavailable.", "暂时无法读取会话历史。"), " ", /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", onClick: () => retry((n) => n + 1) }, label2("Retry", "重试"))) : /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, view.trees.length === 0 && /* @__PURE__ */ import_react3.default.createElement("p", null, label2("No saved task trees in this session.", "这个会话没有已保存的任务树。")), view.trees.map((tree) => /* @__PURE__ */ import_react3.default.createElement("details", { key: JSON.stringify([id2, tree.id]), "data-tree-id": tree.id, "data-session-id": id2 }, /* @__PURE__ */ import_react3.default.createElement("summary", null, tree.title), linked.has(tree.id) && /* @__PURE__ */ import_react3.default.createElement("p", null, label2("Linked card", "关联卡片"), " · ", linked.get(tree.id)), tree.description && /* @__PURE__ */ import_react3.default.createElement("p", null, tree.description), /* @__PURE__ */ import_react3.default.createElement(Steps, { tasks: tree.tasks, label: label2 }))), view.reports.filter((report) => report.source !== "no-activity").map((report) => /* @__PURE__ */ import_react3.default.createElement("details", { key: JSON.stringify([id2, report.id]) }, /* @__PURE__ */ import_react3.default.createElement("summary", null, label2("Report", "报告"), " · ", new Date(report.end).toLocaleString()), ["progress", "uncertainties", "userActions"].map((field, i) => report.summary?.[field]?.length > 0 && /* @__PURE__ */ import_react3.default.createElement("section", { key: field }, /* @__PURE__ */ import_react3.default.createElement("strong", null, [label2("Progress", "进展"), label2("Uncertainties", "待核实"), label2("User actions", "需要处理")][i]), /* @__PURE__ */ import_react3.default.createElement("ul", null, report.summary[field].map((line, n) => /* @__PURE__ */ import_react3.default.createElement("li", { key: n }, line)))))))), /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", onClick: () => void open() }, archived ? label2("Restore and open in Timeline", "恢复会话并打开官方时间线") : label2("Open in Timeline", "打开官方时间线")), error && /* @__PURE__ */ import_react3.default.createElement("p", { role: "alert" }, error));
 }
 function ProjectTimeline({ ctx, projectId, sessionId, sessionIds = [], cards = [], label: label2, onNavigate }) {
-  const [expanded, setExpanded] = (0, import_react2.useState)(null);
+  const [expanded, setExpanded] = (0, import_react3.useState)(null);
   if (!ctx.sidebarRightTabs.get("timeline") || !sessionIds.length) return null;
   const open = expanded === projectId;
-  return /* @__PURE__ */ import_react2.default.createElement("section", { className: "mek-board-history-section" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", "aria-expanded": open, onClick: () => setExpanded(open ? null : projectId) }, label2("Session task trees and reports", "会话任务树与报告")), open && /* @__PURE__ */ import_react2.default.createElement(
+  return /* @__PURE__ */ import_react3.default.createElement("section", { className: "mek-board-history-section" }, /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", "aria-expanded": open, onClick: () => setExpanded(open ? null : projectId) }, label2("Session task trees and reports", "会话任务树与报告")), open && /* @__PURE__ */ import_react3.default.createElement(
     History,
     {
       key: projectId,
@@ -743,29 +863,6 @@ function ProjectTimeline({ ctx, projectId, sessionId, sessionIds = [], cards = [
 var id = "dsh-mek-board";
 var kind = "mek-project-board";
 var inject = ["slots", "contextMenus", "sidebarRightTabs", "sidebarRight", "uiWorkspace", "layout", "sessions", "locale"];
-function BoardDrawer({ close, children }) {
-  const ref = (0, import_react3.useRef)(null);
-  (0, import_react3.useLayoutEffect)(() => {
-    const node = ref.current;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  return /* @__PURE__ */ import_react3.default.createElement(
-    "dialog",
-    {
-      className: "mek-board-drawer",
-      ref,
-      "aria-label": label("Project board drawer", "项目看板抽屉"),
-      onCancel: (event) => {
-        event.preventDefault();
-        close();
-      }
-    },
-    /* @__PURE__ */ import_react3.default.createElement("style", null, styles),
-    /* @__PURE__ */ import_react3.default.createElement("header", null, /* @__PURE__ */ import_react3.default.createElement("strong", null, label("Project board", "项目看板")), /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", onClick: close, "aria-label": label("Close project board", "关闭项目看板") }, "×")),
-    children
-  );
-}
 function apply(ctx) {
   let sharedEvents;
   let botUi;
@@ -790,8 +887,8 @@ function apply(ctx) {
     ctx.layout.selectPanel(null);
   };
   function Panel({ sessionId, projectId, onNavigate }) {
-    (0, import_react3.useSyncExternalStore)(subscribeLocale, getLocale);
-    return /* @__PURE__ */ import_react3.default.createElement(
+    (0, import_react4.useSyncExternalStore)(subscribeLocale, getLocale);
+    return /* @__PURE__ */ import_react4.default.createElement(
       BoardPanel,
       {
         key: sessionId ?? "",
@@ -806,7 +903,7 @@ function apply(ctx) {
           onNavigate?.();
           botUi.openTasks(target, taskId);
         } : void 0,
-        renderTimeline: (board) => /* @__PURE__ */ import_react3.default.createElement(
+        renderTimeline: (board) => /* @__PURE__ */ import_react4.default.createElement(
           ProjectTimeline,
           {
             ctx,
@@ -822,8 +919,8 @@ function apply(ctx) {
     );
   }
   function Drawer({ sessionId, projectId, close }) {
-    (0, import_react3.useSyncExternalStore)(subscribeLocale, getLocale);
-    return /* @__PURE__ */ import_react3.default.createElement(BoardDrawer, { close }, /* @__PURE__ */ import_react3.default.createElement(Panel, { sessionId, projectId, onNavigate: close }));
+    (0, import_react4.useSyncExternalStore)(subscribeLocale, getLocale);
+    return /* @__PURE__ */ import_react4.default.createElement(BoardDrawer, { close }, /* @__PURE__ */ import_react4.default.createElement(Panel, { sessionId, projectId, onNavigate: close }));
   }
   ctx.provide("mekBoardUi", { Drawer });
   ctx.effect(

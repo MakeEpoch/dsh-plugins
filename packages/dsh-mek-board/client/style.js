@@ -14,7 +14,7 @@ export const styles = `
 }
 .mek-project-board { box-sizing: border-box; min-width: 0; padding: 12px; overflow: auto; }
 .mek-board-drawer {
-  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(424px, 100vw); max-width: none;
+  position: fixed; inset: 0 0 0 auto; margin: 0; max-width: 100%; overflow: hidden;
   height: 100dvh; max-height: none; box-sizing: border-box; padding: 0;
   border: 0; border-left: 1px solid var(--board-border); background: var(--board-bg); overscroll-behavior: contain;
 }
@@ -22,6 +22,16 @@ export const styles = `
 @keyframes mek-project-board-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @media(prefers-reduced-motion: reduce) { .mek-board-drawer[open] { animation: none; } }
 .mek-board-drawer > .mek-project-board { flex: 1; }
+.mek-board-drawer-grip {
+  position: absolute; inset: 0 auto 0 0; z-index: 1; width: 12px; cursor: ew-resize;
+  touch-action: none; user-select: none;
+}
+.mek-board-drawer-grip::after {
+  content: ''; position: absolute; top: 50%; left: 2px; width: 3px; height: 40px;
+  transform: translateY(-50%); border-radius: 2px; background: var(--board-border);
+}
+.mek-board-drawer-grip:is(:hover,:focus-visible,:active)::after { background: var(--board-accent); }
+.mek-board-drawer-grip:focus-visible { outline: 2px solid var(--board-accent); outline-offset: -2px; }
 .mek-board-drawer > header {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   border-bottom: 1px solid var(--board-border); padding: 10px 12px;
@@ -87,6 +97,13 @@ export const styles = `
 .mek-project-board-error { color: var(--board-error); }
 .mek-project-board-history summary { cursor: pointer; }
 .mek-project-board-history time { margin-inline-start: 6px; color: var(--board-muted); font-size: 11px; }
+.mek-project-board-content { container: mek-board-content / inline-size; }
+@container mek-board-content (min-width: 540px) {
+  .mek-project-board-columns { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@container mek-board-content (min-width: 960px) {
+  .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
 .mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(4, minmax(0,1fr)); align-items: stretch; }
 .mek-board-expanded .mek-project-board-columns > section { min-height: 115px; }
 @media(max-width: 760px) { .mek-board-expanded .mek-project-board-columns { grid-template-columns: repeat(2,minmax(0,1fr)); } }

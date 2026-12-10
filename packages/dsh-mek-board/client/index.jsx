@@ -1,28 +1,11 @@
-import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import React, { useSyncExternalStore } from 'react'
 import { BoardPanel, configureLanguage, label } from './board.jsx'
-import { styles } from './style.js'
+import { BoardDrawer } from './drawer.jsx'
 import { ProjectTimeline } from './timeline.jsx'
 
 const id = 'dsh-mek-board'
 const kind = 'mek-project-board'
 export const inject = ['slots', 'contextMenus', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'sessions', 'locale']
-
-function BoardDrawer({ close, children }) {
-  const ref = useRef(null)
-  useLayoutEffect(() => {
-    const node = ref.current
-    node.showModal()
-    return () => node.close()
-  }, [])
-  return <dialog className="mek-board-drawer" ref={ref} aria-label={label('Project board drawer', '项目看板抽屉')}
-    onCancel={event => { event.preventDefault(); close() }}>
-    <style>{styles}</style>
-    <header><strong>{label('Project board', '项目看板')}</strong>
-      <button type="button" onClick={close} aria-label={label('Close project board', '关闭项目看板')}>×</button>
-    </header>
-    {children}
-  </dialog>
-}
 
 export function apply(ctx) {
   let sharedEvents
