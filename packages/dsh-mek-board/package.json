@@ -1,6 +1,6 @@
 {
   "name": "dsh-mek-board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Project work boards for DeepSeek Harness",
   "type": "module",
   "main": "./host.js",

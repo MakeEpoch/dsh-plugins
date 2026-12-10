@@ -34,7 +34,7 @@
 ```sh
 npm pack ./packages/dsh-mek-events
 npm pack ./packages/dsh-mek-board
-dsh plugin --profile web add -w ./dsh-mek-events-0.1.1.tgz ./dsh-mek-board-0.1.0.tgz --ignore-scripts
+dsh plugin --profile web add -w ./dsh-mek-events-0.1.1.tgz ./dsh-mek-board-0.1.1.tgz --ignore-scripts
 ```
 
 重启相应的 DSH Web 实例后进入一个已有会话。基础看板可单独安装，MEK Events 为打开看板的标签页提供实时同步。要接入 Bot，请把支持 `mekBoardBot` 的 MEK Bot 安装到同一 profile。
