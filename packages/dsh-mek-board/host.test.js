@@ -100,7 +100,7 @@ test('Bot calls are scoped, deduplicated and use the same operation id on retry'
       if (requests.length === 1) throw new Error('The first dispatch timed out')
       return { id: 'formal-task' }
     },
-    async read() { return { column, report, sessionId: 'session-a', version: column === 'review' ? 3 : 4 } },
+    async read() { return { column, report, acceptedAt: 1700000000000, sessionId: 'session-a', version: column === 'review' ? 3 : 4 } },
     async listCards() { return [{ id: 'formal-task', title: 'Formal source task', column }] },
     async review(args) {
       reviews.push(args)
@@ -124,6 +124,8 @@ test('Bot calls are scoped, deduplicated and use the same operation id on retry'
   assert.equal(verify.pendingAction, 'accept')
   const done = (await f.action('accept', verify)).cards[0]
   assert.equal(done.column, 'done')
+  assert.equal(reviewed.cards[0].acceptedAt, undefined)
+  assert.equal(done.acceptedAt, 1700000000000)
   assert.equal(reviews[0].operationId, reviews[1].operationId)
   assert.equal(reviews[1].evidence, report.evidence)
   assert.equal(reviews[1].version, 3)

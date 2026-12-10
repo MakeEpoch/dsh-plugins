@@ -176,6 +176,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
       const state = await bot.read({ ...source, id: card.bot.id, card }).catch(error => { warn(error); return undefined })
       if (!state || !COLUMNS.has(state.column)) return card
       return { ...card, column: state.column, report: state.report ?? card.report,
+        ...(state.column === 'done' && Number.isFinite(state.acceptedAt) ? { acceptedAt: state.acceptedAt } : {}),
         waitForUser: state.waitForUser, decision: state.decision, botVersion: state.version,
         ...(source.sessionIds.includes(state.groupTimeline?.sessionId) ? { groupTimeline: state.groupTimeline } : {}),
         ...(source.sessionIds.includes(state.sessionId) ? { executionSessionId: state.sessionId } : {}) }

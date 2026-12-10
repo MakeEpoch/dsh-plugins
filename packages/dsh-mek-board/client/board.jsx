@@ -1,10 +1,11 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { boardTopic, mergeBoardEvent, newestBoard, request } from './api.js'
 import { styles } from './style.js'
 import { detailStyles } from './detail-style.js'
 import { formStyles } from './form-style.js'
 import { changeExecution, executionFor, executionReady } from './execution.js'
 
+import { CompletedCards } from './completed.jsx'
 import { label } from './locale.js'
 import { readRepeat, RepeatDetails, RepeatFields, repeatLabel } from './repeat.jsx'
 
@@ -286,7 +287,7 @@ function CardQuestion({ card, saving, execute }) {
   </form>
 }
 
-function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, select, back }) {
+function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, select, back, fromHistory }) {
   const [editing, setEditing] = useState(null)
   const action = (mode, primary = false) => <button type="button" disabled={saving} data-primary={primary || undefined}
     onClick={() => setEditing({ mode, card })}>{label(...actions[mode])}</button>
@@ -305,7 +306,7 @@ function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable,
   return <article className="mek-project-board-detail" data-board-detail={card.id}>
     <header className="mek-board-detail-heading">
       <button type="button" className="mek-board-detail-back" onClick={back}>
-        <span aria-hidden="true">←</span> {label('Back to board', '返回看板')}
+        <span aria-hidden="true">←</span> {fromHistory ? label('Back to completed cards', '返回已完成卡片') : label('Back to board', '返回看板')}
       </button>
       <div className="mek-board-detail-state"><span data-column={card.column}>{status(card.column)}</span>
         {card.archivedAt && <span>{label('Archived', '已归档')}</span>}</div>
@@ -407,7 +408,7 @@ function ToolButton({ name, icon, onClick, pressed }) {
   </button>
 }
 
-const donePageSize = 6
+const donePreviewSize = 6
 function recentTime(card) {
   const raw = card.acceptedAt ?? card.history?.findLast(event => event.event === 'accepted')?.at ?? card.updatedAt ?? card.createdAt
   return (typeof raw === 'number' ? raw : Date.parse(raw)) || 0
@@ -420,7 +421,12 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
   const [includeArchived, toggleArchived] = useState(false)
   const [needsMe, toggleNeedsMe] = useState(false)
   const [query, setQuery] = useState('')
-  const [doneLimit, setDoneLimit] = useState(donePageSize)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [historyPage, setHistoryPage] = useState(0)
+  const historyOrigin = useRef('')
+  const historyButton = useRef(null)
+  const beforeHistory = useRef(null)
   const dragged = useRef('')
   const root = useRef(null)
   const inspector = useRef(null)
@@ -433,19 +439,26 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
   const backlog = cards.filter(card => card.column === 'todo' && !card.archivedAt && !card.external && !card.pendingAction)
   const scroller = () => root.current?.closest('.mek-board-expanded, .mek-project-board')
   const openCard = (id, fromList = false) => {
-    if (fromList) returnTo.current = { id, scroll: scroller()?.scrollTop ?? 0 }
+    if (fromList) {
+      historyOrigin.current = ''
+      returnTo.current = { id, scroll: scroller()?.scrollTop ?? 0 }
+    }
     select(id)
   }
   useLayoutEffect(() => {
-    if (!active || !inspector.current) return
+    if (historyOpen || !active || !inspector.current) return
     inspector.current.scrollTop = 0
     inspector.current.focus({ preventScroll: true })
     const list = root.current.querySelector('.mek-board-list')
     const panel = scroller()
     if (panel && (!list?.getClientRects().length || inspector.current.getBoundingClientRect().top < panel.getBoundingClientRect().top)) panel.scrollTo(0, 0)
-  }, [active, expanded])
+  }, [active, expanded, historyOpen])
   const back = () => {
     select('')
+    if (historyOrigin.current) {
+      setHistoryOpen(true)
+      return
+    }
     const target = returnTo.current
     requestAnimationFrame(() => {
       if (target) scroller()?.scrollTo(0, target.scroll)
@@ -462,7 +475,27 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
     void mutate('reorder', { revision: data.revision, ids })
   }
   const openCount = cards.filter(card => !card.archivedAt && card.column !== 'done').length
-  const doneCount = cards.filter(card => !card.archivedAt && card.column === 'done').length
+  const completed = useMemo(() => cards.filter(card => !card.archivedAt && card.column === 'done')
+    .sort((a, b) => recentTime(b) - recentTime(a)), [cards])
+  const doneCount = completed.length
+  const openHistory = () => {
+    beforeHistory.current = { active, scroll: scroller()?.scrollTop ?? 0 }
+    historyOrigin.current = ''
+    setHistoryQuery(query)
+    setHistoryPage(0)
+    setHistoryOpen(true)
+  }
+  const closeHistory = () => {
+    historyOrigin.current = ''
+    setHistoryOpen(false)
+    const previous = beforeHistory.current
+    select(cards.some(card => card.id === previous?.active) ? previous.active : '')
+    requestAnimationFrame(() => {
+      if (previous) scroller()?.scrollTo(0, previous.scroll)
+      const trigger = historyButton.current ?? root.current?.querySelector('input[type=search]')
+      trigger?.focus({ preventScroll: true })
+    })
+  }
   const queryText = query.trim().toLocaleLowerCase()
   const matches = cards.filter(item => (!queryText || item.title.toLocaleLowerCase().includes(queryText)) &&
     (!needsMe || item.waitForUser || item.decision || item.column === 'review'))
@@ -501,22 +534,24 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
       : <>
         <div className="mek-board-filters">
           <input type="search" aria-label={label('Find a card', '查找卡片')} placeholder={label('Find a card', '查找卡片')} value={query}
-            onChange={event => { setQuery(event.target.value); setDoneLimit(donePageSize) }} />
-          <button type="button" aria-pressed={needsMe} onClick={() => { toggleNeedsMe(!needsMe); setDoneLimit(donePageSize) }}>{label('Needs me', '需要我')}</button>
+            onChange={event => setQuery(event.target.value)} />
+          <button type="button" aria-pressed={needsMe} onClick={() => toggleNeedsMe(!needsMe)}>{label('Needs me', '需要我')}</button>
           {cards.some(item => item.archivedAt) && <button type="button" aria-pressed={includeArchived} onClick={() => toggleArchived(!includeArchived)}>{label('Archived', '已归档')}</button>}
         </div>
         <div className="mek-board-workspace" data-selected={Boolean(selected)}>
           <div className="mek-board-list">
-            {noMatches ? <div className="mek-board-empty" role="status">{label('No matching cards', '没有符合条件的卡片')} <button type="button" onClick={() => { setQuery(''); toggleNeedsMe(false); setDoneLimit(donePageSize) }}>{label('Clear filters', '清除筛选')}</button></div> :
+            {noMatches ? <div className="mek-board-empty" role="status">{label('No matching cards', '没有符合条件的卡片')} <button type="button" onClick={() => { setQuery(''); toggleNeedsMe(false) }}>{label('Clear filters', '清除筛选')}</button></div> :
             <div className="mek-project-board-columns">
               {columns.map(([id, en, zh]) => {
                 const items = live.filter(item => item.column === id)
                 if (id === 'done') items.sort((a, b) => recentTime(b) - recentTime(a))
                 return <section aria-label={label(en, zh)} data-board-column={id} key={id}>
                   <h2><span className="mek-board-lane-title">{label(en, zh)}</span> <span className="mek-board-count">{items.length}</span></h2>
-                  {(id === 'done' ? items.slice(0, doneLimit) : items).map(renderCard)}
+                  {(id === 'done' ? items.slice(0, donePreviewSize) : items).map(renderCard)}
                   {!items.length && <p className="mek-board-empty">{label('No cards', '暂无卡片')}</p>}
-                  {id === 'done' && items.length > doneLimit && <button className="mek-board-more" type="button" onClick={() => setDoneLimit(limit => limit + donePageSize)}>{label(`Show more · ${items.length - doneLimit} remaining`, `查看更多 · 剩余 ${items.length - doneLimit} 张`)}</button>}
+                  {id === 'done' && items.length > donePreviewSize && <button ref={historyButton} className="mek-board-more" type="button" aria-haspopup="dialog" onClick={openHistory}>
+                    {label(`View all ${doneCount} completed cards`, `查看全部 ${doneCount} 张`)}
+                  </button>}
                 </section>
               })}
             </div>}
@@ -525,10 +560,13 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
           </div>
           {selected && <aside className="mek-board-inspector" ref={inspector} tabIndex={-1} aria-label={label('Card details', '卡片详情')}>
             <CardDetails key={selected.id} card={selected} cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} saving={saving}
-              execute={mutate} openSession={openSession} openBotTask={openBotTask} select={openCard} back={back} />
+              execute={mutate} openSession={openSession} openBotTask={openBotTask} select={openCard} back={back} fromHistory={Boolean(historyOrigin.current)} />
           </aside>}
         </div>
       </>}
+    {historyOpen && <CompletedCards cards={completed} targets={targets} defaultExecution={defaultExecution} query={historyQuery} setQuery={setHistoryQuery}
+      page={historyPage} setPage={setHistoryPage} returnId={historyOrigin.current} close={closeHistory}
+      select={id => { historyOrigin.current = id; setHistoryOpen(false); select(id) }} />}
   </div>
   return expanded ? <Expand close={() => expand(false)}>{body}</Expand> : body
 }
