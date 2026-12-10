@@ -3,9 +3,9 @@ import { boardTopic, mergeBoardEvent, newestBoard, request } from './api.js'
 import { styles } from './style.js'
 import { changeExecution, executionFor, executionReady } from './execution.js'
 
-let getLanguage = () => globalThis.navigator?.language
-export function configureLanguage(read) { getLanguage = read }
-export const label = (en, zh) => getLanguage()?.startsWith('zh') ? zh : en
+import { label } from './locale.js'
+import { readRepeat, RepeatDetails, RepeatFields, repeatLabel } from './repeat.jsx'
+
 const columns = [
   ['todo', 'To do', '待办'],
   ['doing', 'In progress', '进行中'],
@@ -172,6 +172,7 @@ function BoardSettings({ board, targets, saving, execute, close }) {
 function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailable, sessionId, saving, execute, close }) {
   const edit = mode === 'edit' || mode === 'create'
   const [execution, setExecution] = useState(() => executionFor(card, defaultExecution).configured)
+  const effective = execution.mode === 'inherit' ? defaultExecution : execution
   const requestId = useRef(null)
   const dependencyChoices = cards.filter(item => item.id !== card?.id && !item.external && (!item.archivedAt || item.column === 'done'))
   const submit = async event => {
@@ -186,7 +187,7 @@ function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailab
         criteria: lines(String(form.get('criteria'))),
         dependencies: form.getAll('dependency'),
         attachments: lines(String(form.get('attachments'))),
-        execution,
+        execution, repeat: readRepeat(form),
         ...(mode === 'create' ? { requestId: requestId.current, ...(sessionId ? { sessionId } : {}) } : {}),
       }
     } else if (mode === 'return') {
@@ -212,6 +213,7 @@ function CardForm({ mode, card, cards, targets, defaultExecution, sessionAvailab
         {dependencyChoices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>}
       <ExecutionSelect value={execution} update={setExecution} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} inherit />
+      <RepeatFields initial={card?.repeat} canAutoStart={effective.mode !== 'manual' && executionReady(effective, targets, sessionAvailable)} />
       {sessionId && mode === 'create' && <small>{label('Links to this conversation', '关联当前会话')}</small>}
     </> : mode === 'return' ? <label>{label('Changes needed', '需要修改什么')}<textarea autoFocus required name="feedback" rows={4} /></label>
       : <>
@@ -233,6 +235,8 @@ function CardHistory({ card }) {
     <ol>{[...card.history].reverse().map((entry, index) => <li key={entry.id ?? index}>
       <strong>{status(entry.column ?? entry.to) || ({
         created: label('Created', '新增'), edited: label('Edited', '编辑'), archived: label('Archived', '归档'),
+        repeated: label('Created next occurrence', '已生成下一期'), 'repeat-stopped': label('Stopped repeating', '已停止重复'),
+        'repeat-paused': label('Repeat paused', '重复已暂停'), 'auto-start-failed': label('Automatic start failed', '自动开始失败'),
         started: label('Started', '开工'), submitted: label('Submitted', '提交'), returned: label('Returned', '退回'), accepted: label('Accepted', '验收'),
       })[entry.event ?? entry.kind ?? entry.type] || label('Activity', '任务动态')}</strong>
       {entry.at && <time>{displayDate(entry.at)}</time>}
@@ -262,7 +266,7 @@ function CardQuestion({ card, saving, execute }) {
   </form>
 }
 
-function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, back }) {
+function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable, saving, execute, openSession, openBotTask, select, back }) {
   const [editing, setEditing] = useState(null)
   const action = (mode, standalone = false) => <button type="button" disabled={saving} data-primary={standalone || undefined}
     onClick={() => setEditing({ mode, card })}>{label(...actions[mode])}</button>
@@ -283,6 +287,8 @@ function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable,
       <div><dt>{label('Execution source', '执行来源')}</dt><dd>{configured.mode === 'inherit' ? label('Project default', '继承项目默认') : label('Set on this card', '卡片单独设置')}</dd></div>
       <div><dt>{label('Execution mode', '实际执行方式')}</dt><dd>{executionLabel(effective, targets, card.column === 'todo')}</dd></div>
     </dl>
+    <RepeatDetails card={card} select={select}
+      saving={saving} stop={() => move('stop-repeat')} />
     {sourceSession && sourceSession !== card.executionSessionId && <button type="button" onClick={() => openSession(sourceSession)}>{label('Open source conversation', '查看原会话')} ↗</button>}
     {card.executionSessionId &&
       <button type="button" onClick={() => openSession(card.executionSessionId)}>{label('Open execution conversation', '查看执行会话')} ↗</button>}
@@ -306,7 +312,7 @@ function CardDetails({ card, cards, targets, defaultExecution, sessionAvailable,
       </>}
       {card.column === 'doing' && effective.mode !== 'bot' && action('submit', true)}
       {card.column === 'review' && <>{action('return')}{action('accept', true)}</>}
-      {(card.column === 'todo' || card.column === 'done') && <button type="button" disabled={saving} onClick={() => move('archive')}>{label('Archive', '归档')}</button>}
+      {(card.column === 'todo' || card.column === 'done') && <button type="button" disabled={saving} onClick={() => move('archive')}>{card.repeat ? label('Archive and stop repeating', '归档并停止重复') : label('Archive', '归档')}</button>}
     </div>}
     <CardHistory card={card} />
   </article>
@@ -318,6 +324,7 @@ function Card({ item, select, draggable, drag, drop, endDrag, shift, busy, start
     onDragEnd={endDrag} onDragOver={draggable ? event => event.preventDefault() : undefined}
     onDrop={draggable ? event => drop(event, item.id) : undefined}>
     <button type="button" className="mek-project-board-card-title" onClick={select}>{item.title}</button>
+    {item.repeat && <small>{repeatLabel(item.repeat)}</small>}
     {execution && <small>{label('Execution', '执行')} · {execution}</small>}
     {item.report?.summary && <small>{item.report.summary}</small>}
     {item.waitForUser && <small>{label('Needs your answer', '等你回复')}</small>}
@@ -379,7 +386,7 @@ function ProjectCards({ data, sessionId, tools, openSession, openBotTask, render
     {settings ? <BoardSettings board={data} targets={targets} saving={saving} execute={execute} close={() => setSettings(false)} />
       : create ? <CardForm mode="create" cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} sessionId={sessionId} saving={saving} execute={execute} close={() => setCreate(false)} />
       : selected ? <CardDetails key={selected.id} card={selected} cards={cards} targets={targets} defaultExecution={defaultExecution} sessionAvailable={sessionAvailable} saving={saving}
-        execute={execute} openSession={openSession} openBotTask={openBotTask} back={() => {
+        execute={execute} openSession={openSession} openBotTask={openBotTask} select={select} back={() => {
           select('')
           requestAnimationFrame(() => focus.current?.querySelector(`[data-board-card="${CSS.escape(selected.id)}"] button`)?.focus())
         }} />

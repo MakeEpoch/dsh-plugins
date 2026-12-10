@@ -93,6 +93,10 @@ export const styles = `
 .mek-project-board-detail p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mek-project-board-detail ul,.mek-project-board-detail ol { margin-block: 5px; padding-inline-start: 20px; }
 .mek-project-board-form,.mek-project-board-report { border: 1px solid var(--board-border); border-radius: 8px; padding: 10px; }
+.mek-board-repeat-fields,.mek-board-repeat-detail { display: grid; gap: 8px; min-width: 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--board-border); }
+.mek-board-repeat-fields p { margin: 0; color: var(--board-muted); }
+.mek-project-board-form label.mek-board-repeat-auto { display: flex; align-items: center; gap: 6px; color: inherit; }
+.mek-board-repeat-auto input { margin: 0; }
 .mek-project-board-form .mek-project-board-actions { justify-content: end; }
 .mek-project-board-error { color: var(--board-error); }
 .mek-project-board-history summary { cursor: pointer; }

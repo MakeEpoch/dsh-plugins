@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { label } from './board.jsx'
+import { label } from './locale.js'
 import { styles } from './style.js'
 
 const defaultWidth = 424

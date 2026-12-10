@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BoardError, openBoardStore } from './store.js'
+import { parseRepeat, nextRepeatAt, makeNextCard } from './repeat.js'
 import { createSessionRunner } from './session-runner.js'
 
 export const inject = ['connection', 'workspaceRegistry']
@@ -114,6 +115,8 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
   const serial = new Map()
   const generation = randomUUID()
   let closed = false, sequence = 0
+  let schedulerEnabled = false, ticking = false, timer
+  let checkBotAt = 0
 
   function project(id) {
     if (typeof id !== 'string' || !ID.test(id)) invalid('Choose a DSH workspace.')
@@ -211,6 +214,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
   function persist(board) {
     storage().save(board)
     broadcast(board.projectId)
+    if (schedulerEnabled && !ticking) scheduleWake()
   }
 
   async function fields(board, card, body, source) {
@@ -238,6 +242,15 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
       } else {
         delete next.bot
       }
+    }
+    if (body.repeat !== undefined) {
+      const rule = parseRepeat(body.repeat)
+      if (rule) next.repeat = rule
+      else stopRepeat(next)
+      if (!rule?.autoStart) delete next.autoStartPending
+    }
+    if (next.repeat?.autoStart && effectiveExecution(board, next).mode === 'manual') {
+      invalid('Choose a Bot or DSH Session to start future occurrences automatically.')
     }
     return next
   }
@@ -303,6 +316,38 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     })
   }
 
+  async function startCard(board, card, source, expectedExecution) {
+    if (card.column !== 'todo') fail('refused', 'Only a card in To do can start.')
+    if (prerequisites(board, card).length) fail('blocked', 'Accept the prerequisite cards before starting.')
+    const execution = effectiveExecution(board, card)
+    if (!card.operation && expectedExecution !== undefined && !sameExecution(parseExecution(expectedExecution), execution)) {
+      fail('stale', 'The card’s execution method changed. Check the selection and start it again.')
+    }
+    if (!card.operation) await validateTarget(execution, source)
+    card.startedExecution = execution
+    if (execution.mode === 'bot') await botOperation(board, card, source, 'start')
+    if (execution.mode === 'session') await sessionOperation(board, card, source, 'start')
+    card.column = 'doing'
+    record(card, 'started')
+    delete card.autoStartPending
+    delete card.autoStartError
+  }
+
+  function acceptCard(card, report, acceptedAt) {
+    card.column = 'done'
+    card.report = report
+    record(card, 'accepted', report)
+    if (card.repeat) card.nextRepeatAt = nextRepeatAt(card.repeat, acceptedAt)
+  }
+
+  function stopRepeat(card) {
+    delete card.repeat
+    delete card.nextRepeatAt
+    delete card.repeatError
+    delete card.autoStartPending
+    delete card.autoStartError
+  }
+
   async function update(endpoint, body, source) {
     const board = storage().read(source.projectId)
     if (endpoint === 'create') {
@@ -338,18 +383,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
         record(updated, 'edited')
         board.cards[board.cards.indexOf(card)] = updated
       } else if (endpoint === 'start') {
-        if (card.column !== 'todo') fail('refused', 'Only a card in To do can start.')
-        if (prerequisites(board, card).length) fail('blocked', 'Accept the prerequisite cards before starting.')
-        const execution = effectiveExecution(board, card)
-        if (!card.operation && body.expectedExecution !== undefined && !sameExecution(parseExecution(body.expectedExecution), execution)) {
-          fail('stale', 'The card’s execution method changed. Check the selection and start it again.')
-        }
-        if (!card.operation) await validateTarget(execution, source)
-        card.startedExecution = execution
-        if (execution.mode === 'bot') await botOperation(board, card, source, 'start')
-        if (execution.mode === 'session') await sessionOperation(board, card, source, 'start')
-        card.column = 'doing'
-        record(card, 'started')
+        await startCard(board, card, source, body.expectedExecution)
       } else if (endpoint === 'submit') {
         if (effectiveExecution(board, card).mode === 'bot' || card.column !== 'doing') fail('refused', 'Submit the result of work in progress outside Bot execution.')
         card.report = validateReport(body)
@@ -373,9 +407,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
         } else if (endpoint === 'accept') {
           const report = validateReport(pending ?? { ...reviewed.report, ...body })
           if (card.bot) await botOperation(board, card, source, 'accept', { ...report, version })
-          card.report = report
-          card.column = 'done'
-          record(card, 'accepted', report)
+          acceptCard(card, report, Date.now())
         } else {
           const decisionId = pending?.decisionId ?? reviewed.decision.id
           const answer = pending?.answer ?? text(body.answer, 8000, 'your answer')
@@ -383,9 +415,14 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
           await botOperation(board, card, source, 'answer', { decisionId, answer, version })
           record(card, 'answered', answer)
         }
+      } else if (endpoint === 'stop-repeat') {
+        if (!card.repeat) fail('refused', 'This card has no active repeat rule.')
+        stopRepeat(card)
+        record(card, 'repeat-stopped')
       } else if (endpoint === 'archive') {
         if (card.column !== 'done' && card.column !== 'todo') fail('refused', 'Archive a pending or accepted card.')
         if (card.column !== 'done' && board.cards.some(item => !item.archivedAt && item.dependencies.includes(card.id))) fail('blocked', 'Remove this prerequisite from its dependent cards before archiving.')
+        stopRepeat(card)
         card.archivedAt = Date.now()
         record(card, 'archived')
       } else fail('not-found', 'Unknown board operation.')
@@ -395,6 +432,104 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     const current = project(board.projectId)
     persist(board)
     return snapshot(current)
+  }
+
+  // Materialize at most one outstanding occurrence per series. The successor and
+  // its predecessor link share a single revision-checked SQLite write.
+  async function processProjectRepeats(source, now, checkBot) {
+    const board = storage().read(source.projectId)
+    let changed = false
+    const bot = checkBot && provider()
+    for (const card of [...board.cards]) {
+      if (!card.repeat || card.archivedAt) continue
+      if (bot && card.bot?.id && card.column !== 'done' && !card.operation) {
+        const state = await bot.read({ ...source, id: card.bot.id, card: publicCard(board, card) }).catch(error => { warn(error) })
+        if (state?.column === 'done' && Number.isFinite(state.acceptedAt)) {
+          acceptCard(card, state.report, state.acceptedAt)
+          changed = true
+        }
+      }
+      if (card.column !== 'done' || card.nextRepeatAt == null || card.nextRepeatAt > now) continue
+      if (board.cards.length >= MAX_CARDS) {
+        delete card.nextRepeatAt
+        card.repeatError = 'This project reached its card limit.'
+        record(card, 'repeat-paused')
+      } else {
+        const next = makeNextCard({ ...card, execution: cardExecution(card) }, now)
+        if (next.sessionId && !source.sessionIds.includes(next.sessionId)) delete next.sessionId
+        card.nextCardId = next.id
+        stopRepeat(card)
+        record(card, 'repeated')
+        board.cards.push(next)
+      }
+      changed = true
+    }
+    if (changed) {
+      project(board.projectId)
+      persist(board)
+    }
+    for (const card of board.cards) {
+      if (!card.repeat?.autoStart || !card.autoStartPending || card.column !== 'todo' || card.archivedAt) continue
+      try {
+        const current = project(source.projectId)
+        if (effectiveExecution(board, card).mode === 'manual') fail('refused', 'Select an executor and start this card manually.')
+        await startCard(board, card, current)
+        persist(board)
+      } catch (error) {
+        // A lost receipt already has a durable operation ID. Expose its normal
+        // retry action. Never dispatch a new operation after an uncertain reply.
+        if (error.code === 'stale' || error.code === 'not-found') throw error
+        delete card.autoStartPending
+        card.autoStartError = error.message || 'Automatic start failed.'
+        record(card, 'auto-start-failed')
+        persist(board)
+      }
+    }
+  }
+
+  async function processRepeats(now = Date.now(), checkBot = true) {
+    const store = storage()
+    const ids = new Set(store.dueProjects(now))
+    if (checkBot && provider()) for (const id of store.watchedProjects()) ids.add(id)
+    for (const id of ids) {
+      if (closed) break
+      if (registry.get(id)) await run(id, () => processProjectRepeats(project(id), now, checkBot)).catch(warn)
+    }
+  }
+
+  function scheduleWake(minDelay = 0) {
+    clearTimeout(timer)
+    if (closed || !schedulerEnabled) return
+    const now = Date.now()
+    const due = storage().nextDue()
+    // Check the small due-time index periodically for changes from other hosts
+    // and externally accepted Bot work, without reading idle project boards.
+    const delay = Math.max(minDelay, Math.min(60000, (due ?? now + 60000) - now, Math.max(0, checkBotAt - now)))
+    timer = setTimeout(tick, delay)
+    timer.unref?.()
+  }
+
+  async function tick() {
+    ticking = true
+    const now = Date.now()
+    try {
+      const checkBot = now >= checkBotAt
+      if (checkBot) checkBotAt = now + 60000
+      await processRepeats(now, checkBot)
+    } catch (error) { warn(error) }
+    finally {
+      ticking = false
+      // An unregistered project can retain an overdue rule until restored.
+      if (!closed) {
+        const remaining = storage().nextDue()
+        scheduleWake(remaining != null && remaining <= now ? 30000 : 0)
+      }
+    }
+  }
+
+  function startScheduler() {
+    schedulerEnabled = true
+    scheduleWake()
   }
 
   async function call(endpoint, body, peer) {
@@ -518,11 +653,12 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
 
   async function close() {
     closed = true
+    clearTimeout(timer)
     for (const group of listeners.values()) releaseGroup(group)
     listeners.clear()
     await Promise.allSettled(serial.values())
   }
-  return { call, fetch, open, providerChanged, close }
+  return { call, fetch, open, providerChanged, startScheduler, processRepeats, close }
 }
 
 export function apply(ctx, config = {}) {
@@ -569,5 +705,8 @@ export function apply(ctx, config = {}) {
       }
     }, 'MEK board Session execution')
   })
-  ctx.effect(() => async () => { await api.close(); store?.close() }, 'MEK board persistence')
+  ctx.effect(() => {
+    api.startScheduler()
+    return async () => { await api.close(); store?.close() }
+  }, 'MEK board persistence and repeat scheduling')
 }

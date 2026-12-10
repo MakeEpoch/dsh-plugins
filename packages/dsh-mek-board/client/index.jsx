@@ -1,5 +1,6 @@
 import React, { useSyncExternalStore } from 'react'
-import { BoardPanel, configureLanguage, label } from './board.jsx'
+import { BoardPanel } from './board.jsx'
+import { configureLanguage, label } from './locale.js'
 import { BoardDrawer } from './drawer.jsx'
 import { ProjectTimeline } from './timeline.jsx'
 
