@@ -23,7 +23,14 @@ export const formStyles = `
 .mek-board-editor .mek-board-dependencies label { display: flex; align-items: baseline; gap: 8px; padding: 4px; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
 .mek-board-dependencies input[type=checkbox] { flex: none; margin: 0; accent-color: var(--board-accent); }
 .mek-board-editor .mek-board-form-footer { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
-.mek-board-form-footer button { min-height: 34px; }
+.mek-board-form-footer button { min-height: 36px; }
+.mek-board-editor .mek-board-form-footer button:first-child:not(:nth-last-child(2)) { margin-right: auto; border-color: transparent; color: var(--board-muted); }
+@media(max-width: 540px) {
+  .mek-project-board-form.mek-board-editor { padding: 12px; gap: 14px; }
+  .mek-board-editor :is(input:not([type=checkbox]),select,textarea) { font-size: 16px; }
+  .mek-board-editor .mek-board-form-footer { gap: 4px; }
+  .mek-board-form-footer button { min-height: 44px; }
+}
 @container (min-width: 540px) {
   .mek-board-editor > .mek-board-field-pair { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; }
 }

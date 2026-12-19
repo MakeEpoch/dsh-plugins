@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { columnCounts } from './client/counts.js'
 
 export class BoardError extends Error {
   constructor(code, message) {
@@ -37,6 +38,7 @@ export function openBoardStore(directory) {
   const due = db.prepare('SELECT project_id FROM project_boards WHERE next_due <= ?')
   const watched = db.prepare('SELECT project_id FROM project_boards WHERE watch_bot = 1')
   const get = db.prepare('SELECT state FROM project_boards WHERE project_id = ?')
+  const allStates = db.prepare('SELECT project_id, state FROM project_boards')
   const put = db.prepare(`
     INSERT INTO project_boards(project_id, revision, state, next_due, watch_bot)
     VALUES (?, ?, ?, ?, ?)
@@ -51,6 +53,26 @@ export function openBoardStore(directory) {
     read(projectId) {
       const saved = get.get(projectId)
       return saved ? JSON.parse(saved.state) : { projectId, revision: 0, cards: [] }
+    },
+    // One read for every saved board. Projects with no row are absent; a row that
+    // cannot be parsed stays unknown instead of being reported as 0/0.
+    counts() {
+      const result = new Map()
+      for (const row of allStates.all()) {
+        try {
+          const cards = JSON.parse(row.state)?.cards
+          const covered = new Set()
+          if (Array.isArray(cards)) {
+            // A dispatched card stays in "doing" on disk while its Bot may
+            // already be waiting for review. In that case use its live placement.
+            for (const card of cards) if (card?.bot?.id && (card.column !== 'doing' || card.archivedAt || card.operation)) covered.add(card.bot.id)
+          }
+          result.set(row.project_id, { ...columnCounts(cards), covered })
+        } catch {
+          result.set(row.project_id, { review: null, todo: null })
+        }
+      }
+      return result
     },
     save(board) {
       const before = board.revision

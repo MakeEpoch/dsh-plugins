@@ -71,7 +71,7 @@ export function BoardDrawer({ close, children }) {
   }
 
   return <dialog className="mek-board-drawer" ref={ref} style={{ width }} aria-label={label('Project board drawer', '项目看板抽屉')}
-    onCancel={event => { event.preventDefault(); close() }}>
+    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); event.stopPropagation(); close() } }}>
     <style>{styles}</style>
     <header><strong>{label('Project board', '项目看板')}</strong>
       <button type="button" onClick={close} aria-label={label('Close project board', '关闭项目看板')}>×</button>

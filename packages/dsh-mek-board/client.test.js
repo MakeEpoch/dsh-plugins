@@ -2,8 +2,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { columnCounts } from './client/counts.js'
 import { changeExecution, executionFor, executionReady } from './client/execution.js'
 import { boardTopic, newestBoard, request } from './client/api.js'
+
+test('project counts are the whole unarchived review and to-do columns', () => {
+  assert.deepEqual(columnCounts([
+    { column: 'review' },
+    { column: 'todo' },
+    { column: 'todo', archivedAt: 1 },
+    { column: 'doing' },
+    { column: 'done' },
+    { column: 'review', title: 'still counted when a search would hide it' },
+  ]), { review: 2, todo: 1 })
+  assert.deepEqual(columnCounts(undefined), { review: 0, todo: 0 })
+})
 
 test('draws only the intended project and ignores older snapshots', () => {
   const current = { projectId: 'a', revision: 3, cards: [] }
@@ -92,4 +105,14 @@ test('switching execution modes or Bot targets clears incompatible assignments',
   assert.equal(executionReady({ ...previous, target: 'second' }, targets), false)
   assert.equal(executionReady({ mode: 'session' }, []), true)
   assert.equal(executionReady({ mode: 'session' }, [], false), false)
+})
+
+test('the project picker keeps the newest counts when the initial read races a live frame', async () => {
+  const { projectCounts } = await import('./client/counts.js')
+  const list = { generation: 'a', snapshotOrder: 3, projects: [{ id: 'b', title: 'Demo', todo: 4, review: 1 }] }
+  const live = { generation: 'a', snapshotOrder: 5, counts: [{ id: 'b', todo: 2, review: 3 }] }
+  assert.deepEqual(projectCounts(list, live), [{ id: 'b', title: 'Demo', todo: 2, review: 3 }])
+  assert.equal(projectCounts(list, { ...live, snapshotOrder: 1 }), list.projects)
+  assert.deepEqual(projectCounts(list, { counts: [] }), [{ id: 'b', title: 'Demo', todo: null, review: null }])
+  assert.equal(projectCounts(list, { ...live, generation: 'new', snapshotOrder: 1 })[0].todo, 2)
 })

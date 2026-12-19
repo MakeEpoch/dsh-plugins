@@ -15,6 +15,7 @@
     "repeat.js",
     "session-runner.js",
     "client.js",
+    "client/counts.js",
     "cordis.patch.yml",
     "README.md"
   ],

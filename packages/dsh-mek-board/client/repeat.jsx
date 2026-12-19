@@ -14,8 +14,8 @@ export function readRepeat(form) {
   return { kind, time: form.get('repeatTime'), ...(kind === 'weekly' ? { weekday: Number(form.get('repeatWeekday')) } : {}), autoStart }
 }
 
-export function RepeatFields({ initial, canAutoStart }) {
-  const [kind, setKind] = useState(initial?.kind ?? '')
+export function RepeatFields({ draft, initial, canAutoStart }) {
+  const [kind, setKind] = useState(draft?.repeatKind ?? initial?.kind ?? '')
   return <>
     <label>{label('Repeat', '重复')}<select aria-label={label('Repeat', '重复')} name="repeatKind" value={kind} onChange={event => setKind(event.target.value)}>
       <option value="">{label('Does not repeat', '不重复')}</option>
@@ -24,16 +24,16 @@ export function RepeatFields({ initial, canAutoStart }) {
       <option value="after">{label('After acceptance', '验收通过后')}</option>
     </select></label>
     {kind && <div className="mek-board-repeat-fields">
-      {kind === 'weekly' && <label>{label('Day of week', '星期')}<select aria-label={label('Day of week', '星期')} name="repeatWeekday" defaultValue={initial?.weekday ?? 1}>
+      {kind === 'weekly' && <label>{label('Day of week', '星期')}<select aria-label={label('Day of week', '星期')} name="repeatWeekday" defaultValue={draft?.repeatWeekday ?? initial?.weekday ?? 1}>
         {[1, 2, 3, 4, 5, 6, 0].map(day => <option key={day} value={day}>{label(...weekdays[day])}</option>)}
       </select></label>}
       {kind === 'after' ? <label>{label('Days after acceptance', '验收通过后间隔天数')}
-        <input required type="number" name="repeatDays" min="1" max="365" step="1" defaultValue={initial?.days ?? 7} /></label>
-        : <label>{label('Time (Beijing)', '北京时间')}<input required type="time" name="repeatTime" defaultValue={initial?.time ?? '09:00'} /></label>}
+        <input required type="number" name="repeatDays" min="1" max="365" step="1" defaultValue={draft?.repeatDays ?? initial?.days ?? 7} /></label>
+        : <label>{label('Time (Beijing)', '北京时间')}<input required type="time" name="repeatTime" defaultValue={draft?.repeatTime ?? initial?.time ?? '09:00'} /></label>}
       <p>{kind === 'after' ? label('The interval begins when this card is accepted.', '本期验收通过后开始计时。')
         : label('A scheduled occurrence is skipped while this card is still open.', '到点时本期尚未验收，将跳过该次。')}</p>
       {canAutoStart
-        ? <label className="mek-board-repeat-auto"><input type="checkbox" name="repeatAutoStart" defaultChecked={initial?.autoStart === true} />
+        ? <label className="mek-board-repeat-auto"><input type="checkbox" name="repeatAutoStart" defaultChecked={draft?.repeatAutoStart ?? initial?.autoStart === true} />
           {label('Automatically start future cards', '自动开始后续卡片')}</label>
         : <p>{label('Future cards enter To do. Choose a Bot or DSH session to enable automatic start.', '后续卡片进入待办。选择 Bot 或 DSH 会话可启用自动开始。')}</p>}
     </div>}

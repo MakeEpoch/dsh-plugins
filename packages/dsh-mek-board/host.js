@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { columnCounts } from './client/counts.js'
 import { BoardError, openBoardStore } from './store.js'
 import { parseRepeat, nextRepeatAt, makeNextCard } from './repeat.js'
 import { createSessionRunner } from './session-runner.js'
@@ -9,6 +10,7 @@ export const inject = ['connection', 'workspaceRegistry']
 const ROUTE = '/api/mek/board'
 const TOPIC = 'mek.board'
 const PROJECT_TOPIC = `${TOPIC}.p-`
+const COUNTS = Symbol('project counts')
 const ID = /^[A-Za-z0-9_-]{1,120}$/
 const COLUMNS = new Set(['todo', 'doing', 'review', 'done'])
 const MAX_CARDS = 1000
@@ -110,6 +112,15 @@ function validateReport(body) {
     artifacts: texts(body.artifacts, 30, 1000, 'artifact references') }
 }
 
+// An owner approves the versioned Bot delivery, not a new form submission.
+// Preserve the exact saved fields across retries, even for long logs or paths.
+function savedBotReport(report) {
+  const { summary, evidence, artifacts = [] } = report ?? {}
+  if (typeof summary !== 'string' || !summary.trim() || typeof evidence !== 'string' || !evidence.trim()
+    || !Array.isArray(artifacts) || artifacts.some(item => typeof item !== 'string')) invalid('Read a complete Bot report before approval.')
+  return { summary, evidence, artifacts }
+}
+
 export function createBoardApi({ registry, getProvider, sessionRunner, getSessionRunner = () => sessionRunner, storage, warn = () => {} }) {
   const listeners = new Map()
   const serial = new Map()
@@ -150,19 +161,70 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     return execution
   }
 
-  function projectList(sessionId) {
+  async function projectList(sessionId) {
     if (sessionId !== undefined && typeof sessionId !== 'string') invalid('Invalid source session.')
+    const snapshotOrder = ++sequence
     const projects = registry.list()
     const owners = sessionId ? projects.filter(item => item.sessionIds?.includes(sessionId)) : []
-    return { projects: projects.map(({ id, title }) => ({ id, title })), ...(owners.length === 1 ? { projectId: owners[0].id } : {}) }
+    const counts = storage().counts()
+    const bot = provider()
+    if (bot?.listPlacements) {
+      const sources = []
+      for (const item of projects) {
+        const current = counts.get(item.id)
+        if (current?.review === null || current?.todo === null) continue
+        sources.push(project(item.id))
+      }
+      let placed
+      if (sources.length) {
+        try {
+          placed = await bot.listPlacements(sources)
+        } catch (error) {
+          warn(error)
+        }
+      }
+      const returned = new Map()
+      if (Array.isArray(placed)) {
+        for (const item of placed) {
+          if (item && typeof item.projectId === 'string' && Array.isArray(item.cards) && !returned.has(item.projectId)) {
+            returned.set(item.projectId, item.cards)
+          }
+        }
+      }
+      for (const source of sources) {
+        const current = counts.get(source.projectId) ?? { review: 0, todo: 0 }
+        const cards = returned.get(source.projectId)
+        if (!Array.isArray(placed) || !cards) {
+          counts.set(source.projectId, { review: null, todo: null })
+          continue
+        }
+        const extra = columnCounts(cards.filter(card => card?.id && !current.covered?.has(card.id)))
+        counts.set(source.projectId, { review: current.review + extra.review, todo: current.todo + extra.todo })
+      }
+    }
+    return { generation, snapshotOrder, projects: projects.map(({ id, title }) => {
+      const count = counts.get(id) ?? { review: 0, todo: 0 }
+      return { id, title, review: count.review, todo: count.todo }
+    }), ...(owners.length === 1 ? { projectId: owners[0].id } : {}) }
   }
 
-  async function snapshot(source) {
+  // Cancellation is terminal, but never satisfies a prerequisite. Archive
+  // the original card in place and stop its schedule without recording acceptance.
+  function archiveCancelled(card, state) {
+    card.column = 'doing'
+    card.phase = 'cancelled'
+    card.archivedAt = state.archivedAt || Date.now()
+    stopRepeat(card)
+    record(card, 'cancelled')
+  }
+
+  async function snapshot(source, reconcile = true) {
     const snapshotOrder = ++sequence
     const board = storage().read(source.projectId)
     const bot = provider()
+    let cancelled = false
     const botTargets = await targetsFor(source, bot).catch(error => { warn(error); return [] })
-    const cards = await Promise.all(board.cards.map(async item => {
+    function visibleCard(item) {
       const card = publicCard(board, item)
       if (card.sessionId && !source.sessionIds.includes(card.sessionId)) {
         delete card.sessionId
@@ -172,15 +234,29 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
         delete card.executionSessionId
         card.executionUnavailable = true
       }
+      return card
+    }
+    const cards = await Promise.all(board.cards.map(async item => {
+      const card = visibleCard(item)
       if (!bot || !card.bot?.id || card.archivedAt || item.operation) return card
       const state = await bot.read({ ...source, id: card.bot.id, card }).catch(error => { warn(error); return undefined })
       if (!state || !COLUMNS.has(state.column)) return card
+      if (state.phase === 'cancelled') {
+        archiveCancelled(item, state)
+        cancelled = true
+        return visibleCard(item)
+      }
       return { ...card, column: state.column, report: state.report ?? card.report,
         ...(state.column === 'done' && Number.isFinite(state.acceptedAt) ? { acceptedAt: state.acceptedAt } : {}),
+        phase: state.phase, needsAttention: state.needsAttention, checks: state.checks ?? card.report?.checks,
         waitForUser: state.waitForUser, decision: state.decision, botVersion: state.version,
         ...(source.sessionIds.includes(state.groupTimeline?.sessionId) ? { groupTimeline: state.groupTimeline } : {}),
         ...(source.sessionIds.includes(state.sessionId) ? { executionSessionId: state.sessionId } : {}) }
     }))
+    if (cancelled && reconcile && !closed && bot === provider()) {
+      project(board.projectId)
+      persist(board)
+    }
     if (bot?.listCards) {
       const known = new Set(board.cards.map(card => card.bot?.id).filter(Boolean))
       const imported = await bot.listCards(source).catch(error => { warn(error); return [] })
@@ -198,6 +274,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
 
   function broadcast(id) {
     listeners.get(id)?.publish()
+    listeners.get(COUNTS)?.publish()
   }
 
   function run(id, operation) {
@@ -334,10 +411,10 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     delete card.autoStartError
   }
 
-  function acceptCard(card, report, acceptedAt) {
+  function acceptCard(card, report, acceptedAt, humanApproval = false) {
     card.column = 'done'
     card.report = report
-    record(card, 'accepted', report)
+    record(card, 'accepted', humanApproval ? { ...report, humanApproval: true } : report)
     if (card.repeat) card.nextRepeatAt = nextRepeatAt(card.repeat, acceptedAt)
   }
 
@@ -393,7 +470,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
       } else if (endpoint === 'return' || endpoint === 'accept' || endpoint === 'answer') {
         if (card.bot && !card.bot.id) fail('refused', 'Dispatch this card before reviewing its result.')
         const pending = card.operation?.args
-        const reviewed = card.bot && !pending ? (await snapshot(source)).cards.find(item => item.id === card.id) : card
+        const reviewed = card.bot && !pending ? (await snapshot(source, false)).cards.find(item => item.id === card.id) : card
         if (!pending && endpoint !== 'answer' && reviewed.column !== 'review') fail('refused', 'Review a returned result first.')
         if (!pending && endpoint === 'answer' && (!card.bot || !reviewed.decision)) fail('refused', 'There is no current request for your answer.')
         if (!pending && reviewed.botVersion !== undefined && body.botVersion !== reviewed.botVersion) fail('stale', 'The Bot result changed. Reload the card before reviewing it.')
@@ -406,9 +483,22 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
           card.column = 'doing'
           record(card, 'returned', feedback)
         } else if (endpoint === 'accept') {
-          const report = validateReport(pending ?? { ...reviewed.report, ...body })
-          if (card.bot) await botOperation(board, card, source, 'accept', { ...report, version })
-          acceptCard(card, report, Date.now())
+          // A direct owner decision accepts the current report as submitted. Never
+          // let request fields replace it or manufacture per-criterion evidence.
+          // A retry must preserve the original decision, even after a lost reply.
+          const humanApproval = (pending ?? body).humanApproval === true
+          const fields = pending ?? (humanApproval ? reviewed.report : { ...reviewed.report, ...body })
+          const report = humanApproval && card.bot ? savedBotReport(fields) : validateReport(fields ?? {})
+          if (!humanApproval && (card.criteria.length > 1 || fields.checks !== undefined)) {
+            if (!Array.isArray(fields.checks) || fields.checks.length !== card.criteria.length) invalid('Verify each criterion separately.')
+            report.checks = card.criteria.map((criterion, i) => {
+              const check = fields.checks[i]
+              if (check?.criterion !== criterion || check.passed !== true) invalid('Review the current criteria in order.')
+              return { criterion, passed: true, evidence: text(check.evidence, 8000, 'criterion evidence') }
+            })
+          }
+          if (card.bot) await botOperation(board, card, source, 'accept', { ...report, version, ...(humanApproval && { humanApproval: true }) })
+          acceptCard(card, report, Date.now(), humanApproval)
         } else {
           const decisionId = pending?.decisionId ?? reviewed.decision.id
           const answer = pending?.answer ?? text(body.answer, 8000, 'your answer')
@@ -445,6 +535,11 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
       if (!card.repeat || card.archivedAt) continue
       if (bot && card.bot?.id && card.column !== 'done' && !card.operation) {
         const state = await bot.read({ ...source, id: card.bot.id, card: publicCard(board, card) }).catch(error => { warn(error) })
+        if (state?.phase === 'cancelled') {
+          archiveCancelled(card, state)
+          changed = true
+          continue
+        }
         if (state?.column === 'done' && Number.isFinite(state.acceptedAt)) {
           acceptCard(card, state.report, state.acceptedAt)
           changed = true
@@ -540,7 +635,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     body ??= {}
     if (endpoint === 'projects') return projectList(body.sessionId)
     const source = project(body.projectId)
-    if (endpoint === 'read') return snapshot(source)
+    if (endpoint === 'read') return run(source.projectId, () => snapshot(project(source.projectId)))
     return run(source.projectId, () => update(endpoint, body, project(source.projectId)))
   }
 
@@ -568,7 +663,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
   function attachProvider(group) {
     group.unsubscribe?.()
     group.unsubscribe = undefined
-    try { group.unsubscribe = provider()?.subscribe?.(project(group.id), group.publish) }
+    try { group.unsubscribe = provider()?.subscribe?.(group.id === COUNTS ? { counts: true } : project(group.id), group.publish) }
     catch (error) { if (!(error instanceof BoardError)) warn(error) }
   }
 
@@ -594,7 +689,19 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
       group.publishing = true
       const bot = provider()
       try {
-        const board = await snapshot(project(id))
+        if (id === COUNTS) {
+          const { projects, generation, snapshotOrder } = await projectList()
+          if (closed || !group.sinks.size || bot !== provider()) return
+          const counts = projects.map(({ id, review, todo }) => ({ id, review, todo }))
+          const fields = JSON.stringify(counts)
+          if (group.fields === fields) return
+          group.fields = fields
+          group.latest = { counts, generation, snapshotOrder }
+          group.unavailable = false
+          for (const { out, signal } of group.sinks) if (!signal.aborted) out.snapshot('counts', group.latest)
+          return
+        }
+        const board = await run(id, () => snapshot(project(id)))
         if (closed || !group.sinks.size || bot !== provider()) return
         const { generation, snapshotOrder, ...data } = board
         const fields = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, JSON.stringify(value)]))
@@ -628,9 +735,10 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
   }
 
   function open(out, { topic, peer, signal }) {
-    if (!isOwner(peer) || signal.aborted || closed || !topic.startsWith(PROJECT_TOPIC)) return
-    const id = topic.slice(PROJECT_TOPIC.length)
-    project(id)
+    if (!isOwner(peer) || signal.aborted || closed) return
+    const id = topic === `${TOPIC}.counts` ? COUNTS : topic.startsWith(PROJECT_TOPIC) && topic.slice(PROJECT_TOPIC.length)
+    if (!id) return
+    if (id !== COUNTS) project(id)
     let shared = listeners.get(id)
     const sink = { out, signal }
     if (!shared) {
@@ -641,7 +749,7 @@ export function createBoardApi({ registry, getProvider, sessionRunner, getSessio
     } else {
       shared.sinks.add(sink)
     }
-    if (shared.latest) out.snapshot('board', shared.latest)
+    if (shared.latest) out.snapshot(id === COUNTS ? 'counts' : 'board', shared.latest)
     else if (!shared.publishing) shared.publish()
     return () => {
       shared.sinks.delete(sink)

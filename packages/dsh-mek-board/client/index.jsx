@@ -1,4 +1,5 @@
 import React, { useSyncExternalStore } from 'react'
+import { createDrafts } from './drafts.js'
 import { BoardPanel } from './board.jsx'
 import { configureLanguage, label } from './locale.js'
 import { BoardDrawer } from './drawer.jsx'
@@ -9,6 +10,7 @@ const kind = 'mek-project-board'
 export const inject = ['slots', 'contextMenus', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'sessions', 'locale']
 
 export function apply(ctx) {
+  const draftFor = createDrafts()
   let sharedEvents
   let botUi
   ctx.inject(['mekEvents'], scope => {
@@ -27,17 +29,17 @@ export function apply(ctx) {
     ctx.uiWorkspace.openSession(sessionId)
     ctx.layout.selectPanel(null)
   }
-  function Panel({ sessionId, projectId, onNavigate }) {
+  function Panel({ sessionId, projectId, cardId, onNavigate }) {
     useSyncExternalStore(subscribeLocale, getLocale)
-    return <BoardPanel key={sessionId ?? ''} sessionId={sessionId} projectId={projectId} getEvents={getEvents}
+    return <BoardPanel draftFor={draftFor} key={sessionId ?? ''} sessionId={sessionId} projectId={projectId} cardId={cardId} getEvents={getEvents}
       openSession={target => { onNavigate?.(); openSession(target) }}
-      openBotTask={botUi?.openTasks ? (target, taskId) => { onNavigate?.(); botUi.openTasks(target, taskId) } : undefined}
+      openBotTask={botUi?.openTasks ? (target, taskId, review) => { onNavigate?.(); botUi.openTasks(target, taskId, review) } : undefined}
       renderTimeline={board => <ProjectTimeline ctx={ctx} projectId={board.projectId} sessionId={sessionId}
         sessionIds={board.sessionIds} cards={board.cards} label={label} onNavigate={onNavigate} />} />
   }
-  function Drawer({ sessionId, projectId, close }) {
+  function Drawer({ sessionId, projectId, cardId, close }) {
     useSyncExternalStore(subscribeLocale, getLocale)
-    return <BoardDrawer close={close}><Panel sessionId={sessionId} projectId={projectId} onNavigate={close} /></BoardDrawer>
+    return <BoardDrawer close={close}><Panel sessionId={sessionId} projectId={projectId} cardId={cardId} onNavigate={close} /></BoardDrawer>
   }
   ctx.provide('mekBoardUi', { Drawer })
   ctx.effect(() => ctx.sidebarRightTabs.register({ id, kind, title: () => label('Project board', '项目看板') }),

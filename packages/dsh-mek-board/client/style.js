@@ -15,7 +15,7 @@ export const styles = `
   font: inherit;
   font-size: 14px; line-height: 1.5;
 }
-.mek-project-board { box-sizing: border-box; min-width: 0; max-width: 100%; padding: clamp(16px, 2.4vw, 28px); overflow: auto; }
+.mek-project-board { box-sizing: border-box; min-width: 0; max-width: 100%; padding: clamp(16px, 2.4vw, 28px); overflow: auto; container-type: inline-size; }
 .mek-board-drawer {
   position: fixed; inset: 0 0 0 auto; margin: 0; max-width: 100%; overflow: hidden;
   height: 100dvh; max-height: none; box-sizing: border-box; padding: 0;
@@ -48,6 +48,7 @@ export const styles = `
     linear-gradient(var(--board-on-accent) 0 0) 13px 5px / 2px 8px no-repeat, var(--board-accent);
 }
 .mek-board-expanded {
+  container-type: inline-size;
   width: min(1160px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
   border: 1px solid var(--board-border); border-radius: 14px;
   background: var(--board-bg); padding: 16px; box-sizing: border-box;
@@ -57,8 +58,8 @@ export const styles = `
   display: grid; gap: 10px; min-width: 0; align-content: start;
 }
 .mek-project-board-project,.mek-project-board-form label { display: grid; gap: 5px; color: var(--board-muted); }
-.mek-project-board-project { min-width: 0; }
-.mek-project-board-project select { width: 100%; text-overflow: ellipsis; }
+.mek-project-board-project { position: relative; min-width: 0; }
+.mek-project-board-project:has(.mek-board-project-pop) { z-index: 5; }
 .mek-project-board-toolbar,.mek-project-board-actions {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0;
 }
@@ -91,12 +92,49 @@ export const styles = `
   display: flex; align-items: center; gap: 8px; max-width: 100%;
   color: var(--board-muted); font-size: 13px; white-space: nowrap;
 }
-.mek-board-head .mek-project-board-project select {
-  width: auto; flex: 0 1 auto; max-width: 100%; min-width: 0; min-height: 34px;
-  color: var(--board-fg); font-size: clamp(19px, 2vw, 25px); line-height: 1.2; font-weight: 650; letter-spacing: -.025em;
-  padding: 3px 2px; background: transparent; border-color: transparent; cursor: pointer;
+.mek-project-board .mek-board-project-trigger,.mek-board-expanded .mek-board-project-trigger {
+  display: flex; align-items: center; gap: 6px; max-width: min(220px, 100%); min-width: 0; min-height: 32px;
+  padding: 2px 8px; border-color: transparent; background: transparent;
+  color: var(--board-fg); font-size: 14px; font-weight: 650; letter-spacing: -.01em;
 }
-.mek-board-head .mek-project-board-project select:hover { background: var(--board-faint); }
+.mek-project-board .mek-board-project-trigger::after,.mek-board-expanded .mek-board-project-trigger::after {
+  content: ''; flex: none; width: 0; height: 0; opacity: .55;
+  border-inline: 3.5px solid transparent; border-top: 4px solid currentColor;
+}
+.mek-board-project-trigger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mek-project-board .mek-board-project-trigger:hover,.mek-board-expanded .mek-board-project-trigger:hover { background: var(--board-faint); }
+.mek-board-project-pop {
+  position: absolute; z-index: 4; inset-inline-start: 0; top: calc(100% + 4px);
+  display: grid; align-content: start; width: min(292px, 100cqi); max-height: min(320px, 70dvh);
+  box-sizing: border-box; padding: 8px; overflow: hidden;
+  border: 1px solid var(--board-border); border-radius: 12px; background: var(--board-bg);
+  box-shadow: 0 8px 24px color-mix(in srgb, CanvasText 12%, transparent);
+}
+.mek-board-project-caption { margin: 0 2px 6px; color: var(--board-muted); font-size: 11px; line-height: 16px; }
+.mek-board-project-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-height: 0; overflow: auto;
+}
+.mek-project-board .mek-board-project-card,.mek-board-expanded .mek-board-project-card {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px;
+  border: 1px solid transparent; border-radius: 10px; background: var(--board-faint);
+  color: inherit; font-size: 13px; line-height: 16px; text-align: start;
+}
+.mek-project-board .mek-board-project-card:hover,.mek-board-expanded .mek-board-project-card:hover { background: var(--board-hover); }
+.mek-project-board .mek-board-project-card[aria-selected=true],.mek-board-expanded .mek-board-project-card[aria-selected=true],
+.mek-project-board .mek-board-project-card[aria-selected=true]:hover,.mek-board-expanded .mek-board-project-card[aria-selected=true]:hover {
+  border-color: color-mix(in srgb, var(--board-accent) 45%, var(--board-border)); background: var(--board-accent-wash);
+}
+.mek-board-project-mark {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px;
+  background: var(--board-bg); color: var(--board-muted); font-size: 11px; font-weight: 650;
+}
+.mek-board-project-copy { display: grid; min-width: 0; }
+.mek-board-project-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mek-board-project-count { color: var(--board-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 240px) {
+  .mek-board-project-pop { width: 100cqi; }
+  .mek-board-project-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .mek-board-tools { flex: none; margin-inline-start: auto; }
 .mek-board-tools button,.mek-board-filters button,.mek-board-drawer > header button { min-height: 34px; }
 .mek-board-tools button:not([data-primary]),.mek-board-drawer > header button {

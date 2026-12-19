@@ -58,6 +58,109 @@ test('project identity and Session association come from DSH and all requests ar
   await assert.rejects(f.action('start', card), { code: 'not-found' })
 })
 
+test('each project reports unarchived review and todo totals from one board read', async t => {
+  const f = fixture(t)
+  let board = await f.create('Review me')
+  board = await f.action('start', board.cards[0])
+  board = await f.action('submit', board.cards[0], { summary: 'Built', evidence: 'Inspected' })
+  board = await f.create('Still todo')
+  board = await f.create('Archived todo')
+  board = await f.action('archive', board.cards.find(card => card.title === 'Archived todo'))
+  board = await f.create('In progress')
+  await f.action('start', board.cards.find(card => card.title === 'In progress'))
+  const listed = await f.call('projects')
+  const project = listed.projects.find(item => item.id === 'project-a')
+  const empty = listed.projects.find(item => item.id === 'project-b')
+  assert.equal(project.review, 1)
+  assert.equal(project.todo, 1)
+  assert.equal(empty.review, 0)
+  assert.equal(empty.todo, 0)
+})
+
+test('imported cards count only on their explicit project and do not repeat a linked board card', async t => {
+  const imported = {
+    'project-a': [{ id: 'todo-1', column: 'review', title: 'Already linked' }],
+    'project-b': [{ id: 'external-1', column: 'todo', title: 'PostFaro' }],
+  }
+  const f = fixture(t, {
+    version: 1,
+    listCards: async source => imported[source.projectId] ?? [],
+    listPlacements: async sources => sources.map(source => ({ projectId: source.projectId, cards: imported[source.projectId] ?? [] })),
+    read: async () => undefined,
+  })
+  const saved = f.store.read('project-a')
+  saved.cards.push({ id: 'native', title: 'Linked', column: 'todo', dependencies: [], bot: { id: 'todo-1', target: 'group' } })
+  f.store.save(saved)
+  const listed = await f.call('projects')
+  const project = listed.projects.find(item => item.id === 'project-a')
+  const other = listed.projects.find(item => item.id === 'project-b')
+  assert.equal(project.todo, 1)
+  assert.equal(project.review, 0)
+  assert.equal(other.todo, 1)
+  assert.equal(other.review, 0)
+  const opened = await f.call('read', { projectId: 'project-b' })
+  assert.deepEqual(opened.cards.map(card => card.id), ['bot:external-1'])
+  assert.equal((await f.call('read', { projectId: 'project-a' })).cards.some(card => card.id === 'bot:external-1'), false)
+})
+
+test('the project menu counts two and five projects from one placement scan', async t => {
+  const calls = []
+  let cardLists = 0
+  const f = fixture(t, {
+    version: 1,
+    async listCards() { cardLists++; return [{ id: 'should-not-run', column: 'todo' }] },
+    async listPlacements(sources) {
+      calls.push(sources.map(source => source.projectId))
+      await delay(50)
+      return sources.map(source => ({
+        projectId: source.projectId,
+        cards: source.projectId === 'project-a' ? [{ id: 'only-a', column: 'review' }] : [],
+      }))
+    },
+  })
+  const read = f.store.read.bind(f.store)
+  let reads = 0
+  f.store.read = id => { reads++; return read(id) }
+  const started = Date.now()
+  const two = await f.call('projects')
+  const twoElapsed = Date.now() - started
+  assert.deepEqual(calls, [['project-a', 'project-b']])
+  assert.equal(cardLists, 0)
+  assert.equal(reads, 0)
+  assert.ok(twoElapsed < 180, `two projects waited ${twoElapsed}ms`)
+  assert.equal(two.projects.find(item => item.id === 'project-a').review, 1)
+  assert.equal(two.projects.find(item => item.id === 'project-b').todo, 0)
+  assert.deepEqual(Object.keys(two.projects[0]).sort(), ['id', 'review', 'title', 'todo'])
+  for (const id of ['project-c', 'project-d', 'project-e']) f.workspaces.push({ id, title: id, sessionIds: [`session-${id}`] })
+  const again = Date.now()
+  const five = await f.call('projects')
+  const fiveElapsed = Date.now() - again
+  assert.deepEqual(calls[1], ['project-a', 'project-b', 'project-c', 'project-d', 'project-e'])
+  assert.equal(calls.length, 2)
+  assert.equal(cardLists, 0)
+  assert.equal(reads, 0)
+  assert.equal(five.projects.length, 5)
+  assert.ok(fiveElapsed < 180, `five projects waited ${fiveElapsed}ms`)
+})
+
+test('a failed or incomplete placement scan is unknown instead of an exact zero', async t => {
+  const failing = fixture(t, { version: 1, listPlacements: async () => { throw new Error('bot down') } })
+  await failing.create('Still todo')
+  const failed = await failing.call('projects')
+  assert.equal(failed.projects.find(item => item.id === 'project-a').todo, null)
+  assert.equal(failed.projects.find(item => item.id === 'project-b').review, null)
+  const partial = fixture(t, {
+    version: 1,
+    listPlacements: async sources => sources
+      .filter(source => source.projectId === 'project-a')
+      .map(source => ({ projectId: source.projectId, cards: [{ id: 'ext', column: 'todo' }] })),
+  })
+  const listed = await partial.call('projects')
+  assert.equal(listed.projects.find(item => item.id === 'project-a').todo, 1)
+  assert.equal(listed.projects.find(item => item.id === 'project-b').todo, null)
+  assert.equal(listed.projects.find(item => item.id === 'project-b').review, null)
+})
+
 test('native cards retain their review history and prerequisites survive reopening storage', async t => {
   const f = fixture(t)
   const first = (await f.create('Implement')).cards[0]
@@ -287,6 +390,13 @@ test('owner-only DSH Fetch routes support hosts that omit Peer and reject an exp
   assert.match(new TextDecoder().decode((await reader.read()).value), /"kind":"ready"/)
   assert.match(new TextDecoder().decode((await reader.read()).value), /"event":"board"/)
   await reader.cancel()
+  const counts = await hub.fetch(new Request('http://test/api/mek/events?topic=mek.board.counts', {
+    headers: { 'x-mek-stream': 'b'.repeat(32) },
+  }))
+  const menu = counts.body.getReader()
+  assert.match(new TextDecoder().decode((await menu.read()).value), /"kind":"ready"/)
+  assert.match(new TextDecoder().decode((await menu.read()).value), /"event":"counts"/)
+  await menu.cancel()
 })
 
 test('new cards inherit the project default and old cards keep the original execution mode', async t => {
@@ -410,4 +520,194 @@ test('editing a legacy pending Bot card removes its binding and source without c
     assert.equal(accepted.bot, undefined)
   }
   assert.deepEqual(origins, [undefined])
+})
+
+test('multiple checks must be individually verified before a card is accepted', async t => {
+  const f = fixture(t)
+  const criteria = ['Linux', 'Windows']
+  const task = (await f.create('Platforms', { criteria })).cards[0]
+  const running = (await f.action('start', task)).cards[0]
+  const review = (await f.action('submit', running, { summary: 'Built', evidence: 'Linux log' })).cards[0]
+  await assert.rejects(f.action('accept', review), /each criterion/)
+  const checks = criteria.map(criterion => ({ criterion, evidence: criterion + ' log', passed: true }))
+  const done = (await f.action('accept', review, { checks })).cards[0]
+  assert.deepEqual(done.report.checks, checks)
+})
+
+test('only explicit owner approval can accept multiple criteria without new checks and never rewrites the report', async t => {
+  const f = fixture(t)
+  const criteria = ['Linux', 'Windows']
+  const task = (await f.create('Review releases', { criteria })).cards[0]
+  const running = (await f.action('start', task)).cards[0]
+  await assert.rejects(f.action('accept', running, { humanApproval: true }), { code: 'refused' })
+  const report = { summary: 'Built', evidence: 'CI log', artifacts: ['out/release.zip'] }
+  const review = (await f.action('submit', running, report)).cards[0]
+  const payload = { id: review.id, revision: review.revision, projectId: 'project-a', humanApproval: true }
+  await assert.rejects(f.call('accept', payload, other), { code: 'forbidden' })
+  await assert.rejects(f.action('accept', review, { humanApproval: 'true' }), /each criterion/)
+  await assert.rejects(f.action('accept', review, { humanApproval: false }), /each criterion/)
+  await assert.rejects(f.action('return', review, { feedback: '  ' }), { code: 'invalid' })
+  const done = (await f.call('accept', { ...payload, summary: 'Changed', evidence: 'Unverified', artifacts: [], checks: [{}] })).cards[0]
+  assert.equal(done.column, 'done')
+  assert.deepEqual(done.report, report)
+  assert.deepEqual(done.history.at(-1).detail, { ...report, humanApproval: true })
+  await assert.rejects(f.call('accept', payload), { code: 'stale' })
+})
+
+test('Bot revisions go to the assigned worker, and retry preserves the owner decision and current version', async t => {
+  const reviews = []
+  const report = { summary: 'Report', evidence: 'Real build log', artifacts: ['release.zip'] }
+  const state = { column: 'review', report, version: 4 }
+  const f = fixture(t, {
+    version: 1,
+    listTargets: async () => [{ id: 'team', title: 'Release', workers: [{ id: 'dev', title: 'Developer' }] }],
+    dispatch: async () => ({ id: 'release-task' }),
+    read: async () => state,
+    async review(args) {
+      reviews.push(args)
+      state.column = args.action === 'return' ? 'doing' : 'done'
+      if (reviews.length === 2) throw new Error('Response lost')
+    },
+  })
+  const task = (await f.create('Deploy', { criteria: ['Linux', 'Windows'], bot: { target: 'team', worker: 'dev' } })).cards[0]
+  const review = (await f.action('start', task)).cards[0]
+  await assert.rejects(f.action('accept', review, { botVersion: 3, humanApproval: true }), { code: 'stale' })
+  await assert.rejects(f.action('accept', review, { botVersion: 4 }), /each criterion/)
+  await assert.rejects(f.action('return', review, { botVersion: 4, feedback: '' }), { code: 'invalid' })
+  const doing = (await f.action('return', review, { botVersion: 4, feedback: '  Fix the Win build.  ' })).cards[0]
+  assert.equal(doing.column, 'doing')
+  assert.equal(reviews[0].id, 'release-task')
+  assert.equal(reviews[0].action, 'return')
+  assert.equal(reviews[0].feedback, 'Fix the Win build.')
+  assert.deepEqual(reviews[0].card.bot, { target: 'team', worker: 'dev', id: 'release-task' })
+  assert.equal(reviews[0].version, 4)
+  state.column = 'review'
+  state.version = 5
+  const fixed = (await f.call('read', { projectId: 'project-a' })).cards[0]
+  await assert.rejects(f.action('accept', fixed, { botVersion: 5, humanApproval: true, evidence: 'Replaced' }), { code: 'pending' })
+  const pending = (await f.call('read', { projectId: 'project-a' })).cards[0]
+  const done = (await f.action('accept', pending, { humanApproval: false })).cards[0]
+  assert.equal(done.column, 'done')
+  assert.deepEqual(done.report, report)
+  assert.equal(reviews[1].operationId, reviews[2].operationId)
+  for (const request of reviews.slice(1)) {
+    assert.equal(request.humanApproval, true)
+    assert.equal(request.checks, undefined)
+    assert.equal(request.evidence, report.evidence)
+    assert.equal(request.version, 5)
+  }
+})
+
+test('one-click approval retains long Bot reports and artifact references across uncertain replies', async t => {
+  const reviews = []
+  const report = {
+    summary: 'Result '.repeat(1200), evidence: '证'.repeat(8001),
+    artifacts: Array.from({ length: 31 }, (_, index) => `out/${index}/${'a'.repeat(1000)}.log`),
+  }
+  const f = fixture(t, {
+    version: 1,
+    listTargets: async () => [{ id: 'worker', title: 'Worker' }],
+    dispatch: async () => ({ id: 'task' }),
+    read: async () => ({ column: 'review', report, version: 7 }),
+    async review(args) {
+      reviews.push(args)
+      if (reviews.length === 1) throw new Error('Reply lost')
+    },
+  })
+  const card = (await f.create('Export', { bot: { target: 'worker' } })).cards[0]
+  const review = (await f.action('start', card)).cards[0]
+  await assert.rejects(f.action('accept', review, { humanApproval: true, botVersion: 6 }), { code: 'stale' })
+  await assert.rejects(f.action('accept', review, { botVersion: 7 }), { code: 'invalid' })
+  assert.equal(reviews.length, 0)
+  await assert.rejects(f.action('accept', review, { humanApproval: true, botVersion: 7, evidence: 'Ignore' }), { code: 'pending' })
+  const pending = (await f.call('read', { projectId: 'project-a' })).cards[0]
+  assert.equal(pending.pendingAction, 'accept')
+  await f.action('accept', pending, { summary: 'Ignore', artifacts: [] })
+  const saved = f.store.read('project-a').cards[0]
+  assert.equal(saved.column, 'done')
+  assert.deepEqual(saved.report, report)
+  assert.deepEqual(saved.history.at(-1).detail, { ...report, humanApproval: true })
+  assert.equal(reviews[0].operationId, reviews[1].operationId)
+  for (const receipt of reviews) {
+    assert.equal(receipt.version, 7)
+    assert.equal(receipt.evidence, report.evidence)
+    assert.deepEqual(receipt.artifacts, report.artifacts)
+  }
+})
+
+test('a cancelled Bot dispatch is archived, not accepted, and cannot unblock its successors or repeat', async t => {
+  let cancelled = false
+  const f = fixture(t, {
+    version: 1, listTargets: async () => [{ id: 'helper', title: 'Helper' }],
+    dispatch: async () => ({ id: 'linked' }),
+    read: async () => cancelled ? { column: 'done', phase: 'cancelled', archivedAt: 123 } : { column: 'doing' },
+  })
+  const first = (await f.create('Run checks', { bot: { target: 'helper' }, repeat: { kind: 'after', days: 1, autoStart: true } })).cards[0]
+  await f.create('Continue', { dependencies: [first.id] })
+  await f.action('start', first)
+  cancelled = true
+  const read = () => f.call('read', { projectId: 'project-a' })
+  const [card, next] = (await read()).cards
+  assert.equal(card.phase, 'cancelled')
+  assert.equal(card.archivedAt, 123)
+  assert.notEqual(card.column, 'done')
+  assert.equal(card.acceptedAt, undefined)
+  assert.equal(card.repeat, undefined)
+  assert.equal(card.history.at(-1).event, 'cancelled')
+  assert.deepEqual(next.blockedBy, [{ id: first.id, title: first.title }])
+  assert.equal(f.store.read('project-a').cards[0].phase, 'cancelled')
+  assert.equal((await read()).cards[0].revision, card.revision)
+  await assert.rejects(f.action('start', next), { code: 'blocked' })
+  await assert.rejects(f.create('New successor', { dependencies: [card.id] }), { code: 'invalid' })
+  const edited = (await f.action('edit', next, { dependencies: [] })).cards[1]
+  assert.equal((await f.action('start', edited)).cards[1].column, 'doing')
+  f.setProvider(undefined)
+  assert.equal((await read()).cards[0].archivedAt, 123)
+})
+
+test('the owner receives coalesced count-only updates for inactive projects, linked work and reconnects', async t => {
+  let notify, observers = 0, scanning = 0, fullReads = 0, phase = 'doing'
+  const f = fixture(t, {
+    version: 1,
+    listTargets: async () => [{ id: 'helper', title: 'Helper' }],
+    dispatch: async () => ({ id: 'linked' }),
+    read: async () => ({ column: phase }),
+    listCards: async () => { fullReads++; return [] },
+    subscribe(_source, publish) { observers++; notify = publish; return () => { observers-- } },
+    listPlacements: async sources => {
+      scanning++
+      return sources.map(source => ({ projectId: source.projectId,
+        cards: source.projectId === 'project-b' ? [{ id: 'linked', column: phase }] : [] }))
+    },
+  })
+  const job = (await f.create('private title', { bot: { target: 'helper' } }, 'project-b')).cards[0]
+  await f.action('start', job, {}, 'project-b')
+  const frames = []
+  const out = { snapshot(name, data) { assert.equal(name, 'counts'); frames.push(data) } }
+  const options = { topic: 'mek.board.counts', signal: new AbortController().signal }
+  assert.equal(f.api.open(out, { ...options, peer: other }), undefined)
+  const open = () => f.api.open(out, { ...options, peer: owner })
+  const reads = fullReads
+  const close = open()
+  await until(() => frames.length === 1)
+  const counts = () => frames.at(-1).counts.find(entry => entry.id === 'project-b')
+  assert.deepEqual(counts(), { id: 'project-b', todo: 0, review: 0 })
+  assert.equal(fullReads, reads)
+  assert.equal(observers, 1)
+  phase = 'review'
+  for (let i = 0; i < 15; i++) notify()
+  await until(() => frames.length === 2)
+  assert.equal(scanning, 2)
+  assert.equal(fullReads, reads)
+  assert.equal(counts().review, 1)
+  assert.doesNotMatch(JSON.stringify(frames), /private title|linked|session-b|Work B/)
+  await f.create('Another', {}, 'project-b')
+  await until(() => counts().todo === 1)
+  close()
+  assert.equal(observers, 0)
+  await f.create('While closed', {}, 'project-b')
+  const reopen = open()
+  await until(() => counts().todo === 2)
+  reopen()
+  assert.equal(observers, 0)
 })

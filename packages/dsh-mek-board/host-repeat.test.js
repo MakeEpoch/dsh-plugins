@@ -248,3 +248,26 @@ test('turning off automatic execution on a queued occurrence cancels the pending
   assert.equal(f.read().cards[0].autoStartPending, undefined)
   assert.equal(f.store.nextDue(), null)
 })
+
+test('a cancelled Bot occurrence is archived by the scheduler without a successor even if no board was opened', async t => {
+  let cancelled = false
+  const f = fixture(t, { provider: {
+    version: 1,
+    async listTargets() { return [{ id: 'chief', title: 'Chief' }] },
+    async dispatch() { return { id: 'job' } },
+    async read() { return cancelled ? { column: 'done', phase: 'cancelled' } : { column: 'doing' } },
+  } })
+  const card = await f.create('Cancelled repeat', { execution: { mode: 'bot', target: 'chief' }, repeat: { ...repeat, autoStart: true } })
+  await f.action('start', card)
+  await f.restart()
+  cancelled = true
+  await f.api.processRepeats(Date.now(), true)
+  await f.restart()
+  await f.api.processRepeats(Date.now() + 3 * 86400000, true)
+  const cards = f.read().cards
+  assert.equal(cards.length, 1)
+  assert.ok(cards[0].archivedAt)
+  assert.equal(cards[0].phase, 'cancelled')
+  assert.equal(cards[0].repeat, undefined)
+  assert.deepEqual(f.store.watchedProjects(), [])
+})
